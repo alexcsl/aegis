@@ -222,7 +222,7 @@ func warnWeakKey(key string) {
 	lower := strings.ToLower(key)
 	for _, w := range weakDefaults {
 		if lower == w {
-			slog.Warn("AEGIS_API_KEY matches a known insecure default — replace it before exposing this service", "key", key)
+			slog.Warn("AEGIS_API_KEY matches a known insecure default — replace it before exposing this service")
 			return
 		}
 	}

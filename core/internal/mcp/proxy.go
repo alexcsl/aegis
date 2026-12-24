@@ -40,18 +40,6 @@ var hopHeaders = []string{
 	"Upgrade",
 }
 
-type rpcRequest struct {
-	JSONRPC string          `json:"jsonrpc"`
-	Method  string          `json:"method"`
-	Params  json.RawMessage `json:"params,omitempty"`
-	ID      any             `json:"id,omitempty"`
-}
-
-type toolCallParams struct {
-	Name      string         `json:"name"`
-	Arguments map[string]any `json:"arguments,omitempty"`
-}
-
 type rpcError struct {
 	Code    int    `json:"code"`
 	Message string `json:"message"`
@@ -144,21 +132,37 @@ func (p *Proxy) handleRPC(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var req rpcRequest
-	if err := json.Unmarshal(body, &req); err != nil {
-		writeRPCError(w, nil, -32700, "parse error")
+	req, err := decodeObject(body, "jsonrpc", "method", "params", "id")
+	if err != nil {
+		writeRPCError(w, nil, -32700, "parse error: "+err.Error())
 		return
 	}
+	var method string
+	if err := decodeField(req, "method", &method); err != nil {
+		writeRPCError(w, nil, -32600, "invalid method")
+		return
+	}
+	reqID := req["id"]
 
 	// only intercept tool calls; everything else passes through untouched
-	if req.Method != "tools/call" {
+	if method != "tools/call" {
 		p.forward(w, r, body)
 		return
 	}
 
-	var params toolCallParams
-	if err := json.Unmarshal(req.Params, &params); err != nil {
-		writeRPCError(w, req.ID, -32602, "invalid params")
+	params, err := decodeObject(req["params"], "name", "arguments")
+	if err != nil {
+		writeRPCError(w, reqID, -32602, "invalid params: "+err.Error())
+		return
+	}
+	var tool string
+	if err := decodeField(params, "name", &tool); err != nil {
+		writeRPCError(w, reqID, -32602, "invalid tool name")
+		return
+	}
+	var arguments map[string]any
+	if err := decodeField(params, "arguments", &arguments); err != nil {
+		writeRPCError(w, reqID, -32602, "invalid tool arguments")
 		return
 	}
 
@@ -174,47 +178,47 @@ func (p *Proxy) handleRPC(w http.ResponseWriter, r *http.Request) {
 
 	// Validate caller-supplied IDs to prevent log injection and unexpected chars in DB.
 	if !isValidID(sessionID) || !isValidID(agentID) {
-		writeRPCError(w, req.ID, -32600, "invalid X-Session-ID or X-Agent-ID header")
+		writeRPCError(w, reqID, -32600, "invalid X-Session-ID or X-Agent-ID header")
 		return
 	}
-	if !isValidID(params.Name) {
-		writeRPCError(w, req.ID, -32602, "invalid tool name")
+	if !isValidID(tool) {
+		writeRPCError(w, reqID, -32602, "invalid tool name")
 		return
 	}
 
 	tx, err := p.store.BeginSession(ctx, sessionID, agentID, "")
 	if err != nil {
 		slog.Error("mcp: get session", "err", err)
-		writeRPCError(w, req.ID, -32603, "internal error")
+		writeRPCError(w, reqID, -32603, "internal error")
 		return
 	}
 	defer tx.Rollback(context.WithoutCancel(ctx))
 	sess := tx.Session
 	// Reject cross-agent session access — same protection as the intercept API.
 	if sess.AgentID != agentID {
-		writeRPCError(w, req.ID, -32600, "session belongs to a different agent")
+		writeRPCError(w, reqID, -32600, "session belongs to a different agent")
 		return
 	}
 
 	recentCount, err := tx.Store.CountRecentCalls(ctx, sessionID, time.Minute)
 	if err != nil {
 		slog.Error("mcp: count recent calls", "err", err)
-		writeRPCError(w, req.ID, -32603, "policy state unavailable")
+		writeRPCError(w, reqID, -32603, "policy state unavailable")
 		return
 	}
 
 	history, err := tx.Store.GetToolCallHistory(ctx, sessionID, 20)
 	if err != nil {
 		slog.Error("mcp: get history", "err", err)
-		writeRPCError(w, req.ID, -32603, "policy state unavailable")
+		writeRPCError(w, reqID, -32603, "policy state unavailable")
 		return
 	}
 
 	live := p.live.Load()
-	score := scorer.Compute(sess, history, params.Name, recentCount, live.scoring)
+	score := scorer.Compute(sess, history, tool, recentCount, live.scoring)
 
 	dec := live.eval.Evaluate(policy.EvalRequest{
-		Tool:              params.Name,
+		Tool:              tool,
 		Session:           sess,
 		ToolCallsPerMin:   float64(recentCount),
 		ComputedRiskScore: score.Total,
@@ -223,7 +227,7 @@ func (p *Proxy) handleRPC(w http.ResponseWriter, r *http.Request) {
 	})
 
 	slog.Info("mcp intercept",
-		"tool", params.Name,
+		"tool", tool,
 		"session", sessionID,
 		"decision", dec.Action,
 		"risk", score.Total,
@@ -233,40 +237,42 @@ func (p *Proxy) handleRPC(w http.ResponseWriter, r *http.Request) {
 	sess.ToolCallCount++
 	if err := tx.Store.UpdateSession(ctx, sess); err != nil {
 		slog.Error("mcp: update session", "err", err)
-		writeRPCError(w, req.ID, -32603, "could not record policy state")
+		writeRPCError(w, reqID, -32603, "could not record policy state")
 		return
 	}
 	if err := tx.Store.AppendToolCall(ctx, sessionID, store.ToolCall{
-		Tool: params.Name, Decision: dec.Action, Timestamp: time.Now(),
+		Tool: tool, Decision: dec.Action, Timestamp: time.Now(),
 	}); err != nil {
 		slog.Error("mcp: append tool call", "err", err)
-		writeRPCError(w, req.ID, -32603, "could not record policy state")
+		writeRPCError(w, reqID, -32603, "could not record policy state")
 		return
 	}
 	if err := tx.Commit(ctx); err != nil {
 		slog.Error("mcp: commit interception", "err", err)
-		writeRPCError(w, req.ID, -32603, "could not commit policy state")
+		writeRPCError(w, reqID, -32603, "could not commit policy state")
 		return
 	}
 
 	switch dec.Action {
 	case "DENY":
-		writeRPCError(w, req.ID, -32603, fmt.Sprintf("denied by policy %q: %s", dec.Policy, dec.Reason))
+		writeRPCError(w, reqID, -32603, fmt.Sprintf("denied by policy %q: %s", dec.Policy, dec.Reason))
 		return
 	case "DEFER":
 		// The mcp proxy is synchronous json-rpc with no polling channel, so a
 		// deferred call cannot wait for human approval here — fail closed.
-		writeRPCError(w, req.ID, -32603, fmt.Sprintf("call deferred by policy %q for human approval; DEFER is not supported over the mcp proxy — use the SDK", dec.Policy))
+		writeRPCError(w, reqID, -32603, fmt.Sprintf("call deferred by policy %q for human approval; DEFER is not supported over the mcp proxy — use the SDK", dec.Policy))
 		return
 	case "MODIFY":
 		// Rewrite the tool arguments in place, then forward the modified request.
 		if dec.Modify != nil {
-			params.Arguments = dec.Modify.Apply(params.Arguments)
-			if newParams, err := json.Marshal(params); err == nil {
-				req.Params = newParams
-				if newBody, err := json.Marshal(req); err == nil {
-					body = newBody
-				}
+			newParams, err := withField(params, "arguments", dec.Modify.Apply(arguments))
+			if err == nil {
+				body, err = withField(req, "params", json.RawMessage(newParams))
+			}
+			if err != nil {
+				slog.Error("mcp: rewrite arguments", "err", err)
+				writeRPCError(w, reqID, -32603, "could not apply policy modification")
+				return
 			}
 		}
 	}

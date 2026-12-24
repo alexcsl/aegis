@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -111,5 +112,28 @@ func TestIPLimiterWindowExpiry(t *testing.T) {
 	time.Sleep(60 * time.Millisecond)
 	if l.isBlocked("1.2.3.4") {
 		t.Error("expected unblocked after window expiry")
+	}
+}
+
+func TestSpoofedForwardedForDoesNotEvadeLimiter(t *testing.T) {
+	handler := authMiddleware("correct-key-for-testing-purposes-1234", true)(okHandler)
+	attempt := func(i int, client string) int {
+		r := newAuthRequest("bad")
+		r.Header.Add("X-Forwarded-For", fmt.Sprintf("10.0.0.%d", i))
+		r.Header.Add("X-Forwarded-For", fmt.Sprintf("10.0.1.%d, %s", i, client))
+		rr := httptest.NewRecorder()
+		handler.ServeHTTP(rr, r)
+		return rr.Code
+	}
+	for i := 0; i < 10; i++ {
+		if code := attempt(i, "203.0.113.9"); code != http.StatusUnauthorized {
+			t.Fatalf("attempt %d = %d, want 401", i, code)
+		}
+	}
+	if code := attempt(10, "203.0.113.9"); code != http.StatusTooManyRequests {
+		t.Fatalf("spoofed attempt = %d, want 429", code)
+	}
+	if code := attempt(11, "203.0.113.10"); code != http.StatusUnauthorized {
+		t.Fatalf("different client = %d, want 401", code)
 	}
 }

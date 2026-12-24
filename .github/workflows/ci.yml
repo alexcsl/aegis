@@ -33,7 +33,8 @@ jobs:
 
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.23"
+          go-version-file: core/go.mod
+          cache-dependency-path: core/go.sum
           cache: true
 
       - name: tidy
