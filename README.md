@@ -3,7 +3,7 @@
 <img src="https://img.shields.io/badge/go-1.26-00ADD8?style=flat-square&logo=go&logoColor=white" />
 <img src="https://img.shields.io/badge/npm-%40aegis--ai%2Fsdk-CB3837?style=flat-square&logo=npm&logoColor=white" />
 <img src="https://img.shields.io/badge/license-MIT-green?style=flat-square" />
-<img src="https://img.shields.io/badge/status-v0.1%20MVP-orange?style=flat-square" />
+<img src="https://img.shields.io/badge/status-beta-orange?style=flat-square" />
 
 <br /><br />
 
@@ -57,7 +57,7 @@ POST /v1/intercept
         └─ DENY   →  DeniedError returned to agent, call logged
 ```
 
-session update, tool call insert, and trace insert run in goroutines after the response — keeping p95 under 5ms on local postgres.
+the decision, counters, call history, and audit trace commit in one transaction before aegis answers. if postgres is unavailable, the call is blocked.
 
 ---
 
@@ -66,10 +66,19 @@ session update, tool call insert, and trace insert run in goroutines after the r
 **1. spin up aegis**
 
 ```bash
-cp .env.example .env          # set AEGIS_API_KEY (use: openssl rand -hex 32)
-# aegis.config.yaml is required — copy the default to start:
-cp policies/security/sensitive-tools.yaml aegis.config.yaml
+git clone https://github.com/alexcsl/aegis && cd aegis
+cp .env.example .env          # fill in the three values (openssl rand -hex 32)
 docker compose up -d
+curl localhost:8080/healthz   # {"status":"ok"}
+```
+
+policies live in `aegis.config.yaml`. see which decision a tool gets before an agent calls it:
+
+```bash
+docker compose exec aegis /aegis check --config /aegis.config.yaml read_file delete_file
+# /aegis.config.yaml is valid: 4 policies, default ALLOW
+# read_file                ALLOW   default
+# delete_file              DENY    sensitive_tool_block
 ```
 
 **2. install the sdk**
@@ -145,7 +154,8 @@ policies:
     reason: "risk score too high"
 ```
 
-available trigger fields: `tool`, `tool_calls_per_minute`, `session_cost_usd`, `risk_score`.
+available trigger fields: `tool`, `tool_calls_per_minute`, `session_cost_usd`, `risk_score`, `token_count`, `tool_call_count`.
+session totals include the current call, so a limit blocks the call that would cross it.
 conditions: `gt`, `gte`, `lt`, `lte`.
 decisions: `ALLOW`, `DENY`, `MODIFY`, `DEFER`.
 
@@ -177,7 +187,16 @@ the sdk executes the tool with the rewritten args. over the mcp proxy the forwar
     notify: https://hooks.example.com/aegis   # optional webhook
 ```
 
-on `DEFER` the sdk blocks and polls `GET /v1/decisions/:id` until an operator approves or rejects it (or `deferTimeoutMs`, default 5 min, elapses → fail-closed). resolve with:
+on `DEFER` the sdk blocks and polls `GET /v1/decisions/:id` until an operator approves or rejects it (or `deferTimeoutMs`, default 5 min, elapses → fail-closed). resolve with the operator commands, which read `AEGIS_URL` and `AEGIS_ADMIN_KEY`:
+
+```bash
+aegis decisions        # list waiting calls
+aegis approve <id>
+aegis reject <id>
+# with docker compose: docker compose exec aegis /aegis decisions
+```
+
+or over http:
 
 ```bash
 curl -X POST localhost:8080/v1/decisions/<id>/resolve \
@@ -218,9 +237,12 @@ aegis proxy \
   --config ./aegis.config.yaml
 ```
 
-point your agent at `:4000`. only `tools/call` requests are intercepted — everything else passes through untouched.
+point your mcp client at `http://localhost:4000` and send the `X-Aegis-Key` header. only `tools/call` requests are evaluated; other messages pass through. every call lands in the audit log with redacted arguments.
 
-pass `X-Session-ID` and `X-Agent-ID` headers from your mcp client for per-session tracking.
+- the upstream must use the streamable http transport. stdio servers are not supported yet.
+- limits accumulate per mcp session (`Mcp-Session-Id`). send `X-Session-ID` and `X-Agent-ID` to choose your own grouping. a client that sends none of these shares one session.
+- the proxy listens on `127.0.0.1`. to accept other hosts, put a tls-terminating reverse proxy in front and pass `--addr :4000 --behind-proxy`.
+- `--timeout` limits one upstream call (default 5 minutes).
 
 ---
 
@@ -272,6 +294,9 @@ DATABASE_URL=postgres://aegis:changeme@localhost:5432/aegis?sslmode=disable \
 AEGIS_API_KEY=your-key \
 go run ./cmd/aegis serve
 
+# idle sessions and their audit traces are deleted after 24h. keep them longer with:
+#   aegis serve --session-ttl 720h
+
 # tests
 go test -race -count=1 ./...
 
@@ -303,15 +328,16 @@ the go binary is a single static file (~8MB). the docker image is built on scrat
 - [x] admin key separation for approval endpoints
 - [x] `/healthz` database probe + startup config validation
 
-**v0.3 — current**
-- [x] Python SDK (`aegis-sdk` on PyPI) — `AsyncAegis` + sync `Aegis`, full DEFER/MODIFY support
+**v0.3**
+- [x] Python SDK (install from this repository) — `AsyncAegis` + sync `Aegis`, full DEFER/MODIFY support
 - [x] LangChain integration example (`examples/python-langchain/`)
 - [x] OpenAI Agents SDK integration example (`examples/python-openai-agents/`)
 - [x] `token_count` field wired through intercept → session
 - [x] Traces pagination (`?limit=` / `?offset=` on `GET /v1/traces`)
 - [x] `GET /v1/sessions?agent_id=` — list all sessions for an agent
 
-**v0.3**
+**next**
+- [ ] stdio transport for the mcp proxy
 - [ ] next.js dashboard — session explorer, policy editor, cost tracker
 - [ ] ml-based behavioral scoring
 - [ ] aegis cloud hosted service

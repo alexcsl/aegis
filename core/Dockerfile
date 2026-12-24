@@ -14,6 +14,7 @@ FROM scratch
 COPY --from=builder /aegis /aegis
 COPY --from=builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
 
+USER 65534:65534
 EXPOSE 8080
 ENTRYPOINT ["/aegis"]
 CMD ["serve"]

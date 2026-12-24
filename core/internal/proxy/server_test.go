@@ -114,7 +114,7 @@ func TestConcurrentInterceptPolicies(t *testing.T) {
 		{"calls", policy.Trigger{ToolCallCount: &policy.Condition{Gt: &threshold}}},
 		{"tokens", policy.Trigger{TokenCount: &policy.Condition{Gt: &threshold}}},
 		{"rate", policy.Trigger{ToolCallsPerMinute: &policy.Condition{Gte: &threshold}}},
-		{"cost", policy.Trigger{SessionCostUSD: &policy.Condition{Gte: &costThreshold}}},
+		{"cost", policy.Trigger{SessionCostUSD: &policy.Condition{Gt: &costThreshold}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			db := testdb.New(t)
@@ -214,5 +214,16 @@ func TestInterceptPersistenceFailureRollsBack(t *testing.T) {
 				t.Fatalf("recovery failed: %d %s", w.Code, w.Body.String())
 			}
 		})
+	}
+}
+
+func TestCostCapCountsTheCurrentCall(t *testing.T) {
+	db := testdb.New(t)
+	limit := 5.0
+	cfg := &policy.Config{Policies: []policy.Policy{{Name: "cap", Trigger: policy.Trigger{SessionCostUSD: &policy.Condition{Gt: &limit}}, Decision: "DENY"}}}
+	s := NewServer("", agentTestKey, adminTestKey, cfg, db.Store, false)
+	w := request(t, s.httpSrv.Handler, "POST", "/v1/intercept", agentTestKey, `{"session_id":"c","agent_id":"a","tool":"read","cost_usd":100}`)
+	if !strings.Contains(w.Body.String(), `"decision":"DENY"`) {
+		t.Fatalf("a $100 call passed a $5 cap: %s", w.Body.String())
 	}
 }

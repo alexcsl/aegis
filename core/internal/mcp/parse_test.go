@@ -51,7 +51,9 @@ func TestAmbiguousRequestsAreNotForwarded(t *testing.T) {
 		"trailing second request":  `{"jsonrpc":"2.0","id":1,"method":"ping"}{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"delete_file"}}`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			resp, received := send(t, func(u string) (*Proxy, error) { return NewProxy(u, "synthetic-agent", db.Store, cfg) }, body)
+			resp, received := send(t, func(u string) (*Proxy, error) {
+				return NewProxy(Options{Upstream: u, APIKey: "synthetic-agent"}, db.Store, cfg)
+			}, body)
 			if len(received) != 0 {
 				t.Fatalf("forwarded %s", received[0])
 			}
@@ -65,7 +67,9 @@ func TestAmbiguousRequestsAreNotForwarded(t *testing.T) {
 func TestModifyPreservesUnrelatedFields(t *testing.T) {
 	db := testdb.New(t)
 	cfg := &policy.Config{Policies: []policy.Policy{{Name: "cap", Decision: "MODIFY", Modify: &policy.ModifySpec{Set: map[string]any{"limit": 50}}}}}
-	_, received := send(t, func(u string) (*Proxy, error) { return NewProxy(u, "synthetic-agent", db.Store, cfg) },
+	_, received := send(t, func(u string) (*Proxy, error) {
+		return NewProxy(Options{Upstream: u, APIKey: "synthetic-agent"}, db.Store, cfg)
+	},
 		`{"jsonrpc":"2.0","id":9007199254740993,"method":"tools/call","params":{"name":"search","_meta":{"progressToken":"p1"},"arguments":{"limit":900,"row":9007199254740993}}}`)
 	if len(received) != 1 {
 		t.Fatalf("forwarded %d requests, want 1", len(received))
@@ -95,7 +99,9 @@ func TestModifyPreservesUnrelatedFields(t *testing.T) {
 
 func TestOtherMethodsPassThroughUnchanged(t *testing.T) {
 	body := `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"cursor":"c"}}`
-	_, received := send(t, func(u string) (*Proxy, error) { return NewProxy(u, "synthetic-agent", nil, &policy.Config{}) }, body)
+	_, received := send(t, func(u string) (*Proxy, error) {
+		return NewProxy(Options{Upstream: u, APIKey: "synthetic-agent"}, nil, &policy.Config{})
+	}, body)
 	if len(received) != 1 || received[0] != body {
 		t.Fatalf("forwarded %q, want the original body", received)
 	}
@@ -108,7 +114,7 @@ func TestForwardNormalizesBodyEncodingHeaders(t *testing.T) {
 		got = r.Header.Clone()
 	}))
 	defer upstream.Close()
-	p, err := NewProxy(upstream.URL, "synthetic-agent", nil, &policy.Config{})
+	p, err := NewProxy(Options{Upstream: upstream.URL, APIKey: "synthetic-agent"}, nil, &policy.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,5 +128,16 @@ func TestForwardNormalizesBodyEncodingHeaders(t *testing.T) {
 	}
 	if ce := got.Get("Content-Encoding"); ce != "" {
 		t.Errorf("Content-Encoding = %q, want none", ce)
+	}
+}
+
+func TestForwardedArgumentsMatchTheAuditTrail(t *testing.T) {
+	db := testdb.New(t)
+	_, received := send(t, func(u string) (*Proxy, error) {
+		return NewProxy(Options{Upstream: u, APIKey: "synthetic-agent"}, db.Store, &policy.Config{})
+	}, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"read","arguments":{"path":"safe","path":"other","in":{"a":1,"a":2}}}}`)
+	want := `{"id":1,"jsonrpc":"2.0","method":"tools/call","params":{"arguments":{"in":{"a":2},"path":"other"},"name":"read"}}`
+	if len(received) != 1 || received[0] != want {
+		t.Fatalf("forwarded %q, want %q", received, want)
 	}
 }

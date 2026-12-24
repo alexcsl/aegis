@@ -29,7 +29,7 @@ func TestConcurrentToolCalls(t *testing.T) {
 	cfg := &policy.Config{Policies: []policy.Policy{{Name: "limit", Trigger: policy.Trigger{ToolCallCount: &policy.Condition{Gt: &threshold}}, Decision: "DENY"}}}
 	handlers := make([]http.Handler, 2)
 	for i := range handlers {
-		p, err := NewProxy(upstream.URL, "synthetic-agent", db.Connect(t), cfg)
+		p, err := NewProxy(Options{Upstream: upstream.URL, APIKey: "synthetic-agent"}, db.Connect(t), cfg)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -92,7 +92,7 @@ func TestPersistenceFailureDoesNotForward(t *testing.T) {
 		_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{}}`))
 	}))
 	t.Cleanup(upstream.Close)
-	p, err := NewProxy(upstream.URL, "synthetic-agent", db.Store, &policy.Config{})
+	p, err := NewProxy(Options{Upstream: upstream.URL, APIKey: "synthetic-agent"}, db.Store, &policy.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +105,7 @@ func TestPersistenceFailureDoesNotForward(t *testing.T) {
 	var body struct {
 		Error *rpcError `json:"error"`
 	}
-	if json.Unmarshal(w.Body.Bytes(), &body) != nil || body.Error == nil || !strings.Contains(body.Error.Message, "could not record policy state") {
+	if json.Unmarshal(w.Body.Bytes(), &body) != nil || body.Error == nil || !strings.Contains(body.Error.Message, "could not evaluate or record policy state") {
 		t.Fatalf("persistence failure response = %s", w.Body.String())
 	}
 	if forwarded.Load() != 0 {

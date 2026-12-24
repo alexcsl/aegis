@@ -11,6 +11,18 @@
 - **Weak key warning no longer logs the key.**
 - **Patched toolchain and dependencies:** Go 1.26.12 and pgx 5.13.0.
 
+- **MCP proxy hardening:** Failed authentication is rate limited and returns HTTP 401 or 429. The proxy listens on `127.0.0.1` by default, does not follow upstream redirects, and does not forward connection upgrades.
+- **MCP session limits:** A client without `X-Session-ID` got a new session for every call, so rate and count limits never applied. The session now comes from `Mcp-Session-Id` and the agent.
+- **Cost cap:** `session_cost_usd` now includes the current call. One expensive call could previously pass any cap.
+- **Docker:** The container runs as an unprivileged user with a read-only filesystem and no capabilities, and Compose publishes port 8080 on loopback only.
+
+### features
+
+- `aegis check` validates a policy file and previews the decision for each tool you name.
+- `aegis decisions`, `aegis approve`, and `aegis reject` handle deferred calls from the command line.
+- MCP calls are written to the audit log with redacted arguments, as API calls are.
+- The MCP proxy streams responses as they arrive. `--timeout` replaces the fixed 30 second limit.
+
 ### fixes
 
 - MCP `MODIFY` keeps `_meta` and other `params` fields, and no longer rounds large integers.
@@ -18,6 +30,8 @@
 
 ### upgrade notes
 
+- To reach `aegis proxy` from another host, pass `--addr :4000 --behind-proxy`.
+- To reach the Compose deployment from another host, put a reverse proxy in front of it.
 - Building from source needs Go 1.26 or later.
 - `aegis` no longer starts without a valid config file. Fix any field it reports as unknown.
 
