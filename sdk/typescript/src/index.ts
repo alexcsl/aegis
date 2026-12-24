@@ -11,6 +11,9 @@ export type {
   PendingDecision,
 } from './types.js'
 
+// Node 18 has no global crypto.
+const webcrypto = globalThis.crypto ?? (await import('node:crypto')).webcrypto
+
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 
 // JSON turns NaN and Infinity into null, which the core would count as zero.
@@ -61,7 +64,7 @@ export class Aegis {
     }
 
     this.client = new AegisClient(url, apiKey)
-    this.sessionId = config.sessionId ?? globalThis.crypto.randomUUID()
+    this.sessionId = config.sessionId ?? webcrypto.randomUUID()
     this.agentId = config.agentId ?? 'default'
     this.onDeny = config.onDeny
     this.failOpen = config.failOpen ?? false

@@ -1,6 +1,8 @@
 # changelog
 
-## unreleased
+## v0.6.0 (2026-12-24)
+
+Includes TypeScript SDK 0.3.0 and Python SDK 0.4.0.
 
 ### security
 
@@ -34,6 +36,7 @@
 
 ### fixes
 
+- TypeScript: `new Aegis()` without a `sessionId` no longer crashes on Node 18.
 - Python: `MODIFY` works for tools with positional-only and `*args` parameters.
 - Python: an explicit `url` now overrides `AEGIS_URL`, and policies see `**kwargs` arguments by name.
 - MCP `MODIFY` keeps `_meta` and other `params` fields, and no longer rounds large integers.

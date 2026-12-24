@@ -1,7 +1,7 @@
 {
   "name": "@aegis-ai-observable/sdk",
   "version": "0.3.0",
-  "description": "Behavioral authorization SDK for AI agents — intercept, score, and enforce every tool call in under 50ms.",
+  "description": "Behavioral authorization SDK for AI agents. Intercept, score, and enforce every tool call before it runs.",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -13,6 +13,7 @@
   },
   "files": [
     "dist",
+    "!dist/*.test.*",
     "README.md"
   ],
   "readme": "README.md",
