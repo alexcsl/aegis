@@ -21,7 +21,10 @@ all requests to the aegis core api require an `X-Aegis-Key` header.
 keys are hashed with SHA-256 before comparison (`crypto/subtle.ConstantTimeCompare`)
 so the comparison is length-invariant and timing-safe.  
 ips that produce more than 10 failed authentication attempts per minute are blocked
-for the remainder of that window.  
+for the remainder of that window. with `--behind-proxy`, the ip is the last
+`X-Forwarded-For` entry, so your reverse proxy must append or overwrite that header.
+with several chained proxies, have the innermost one forward only the client ip;
+otherwise all clients share one limit.  
 run aegis inside a private network; do not expose port 8080 to the public internet.
 
 **api key strength**  
@@ -67,6 +70,16 @@ at the application layer before calling aegis.
 **policy evaluation order**  
 policies are evaluated in config file order. the first match wins.  
 put your most restrictive policies first.
+
+**strict policy loading**  
+a missing or empty config, an unknown field, a blank trigger value, or an empty
+condition is an error. aegis refuses to start, and a `SIGHUP` reload keeps the
+previous config.
+
+**unambiguous json-rpc (mcp proxy)**  
+the proxy rejects batches, duplicate fields, and case variants of `method`, `params`,
+`name`, `arguments`, `id`, and `jsonrpc`. an upstream with a different json parser could
+otherwise run a call that the policy engine never evaluated.
 
 **hop-by-hop header stripping (mcp proxy)**  
 the mcp proxy strips `Authorization`, `Cookie`, `X-Aegis-Key`, `Proxy-Authorization`,

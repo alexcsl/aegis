@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"reflect"
 	"testing"
 )
 
@@ -112,5 +113,18 @@ func TestEvaluateCarriesModifySpec(t *testing.T) {
 	}
 	if d.Modify.Set["limit"] != 5 {
 		t.Errorf("modify spec not carried correctly: %v", d.Modify.Set)
+	}
+}
+
+func TestModifyCoversCaseVariants(t *testing.T) {
+	spec := &ModifySpec{
+		Set:    map[string]any{"limit": 50},
+		Redact: []string{"api_key"},
+		Remove: []string{"debug"},
+	}
+	got := spec.Apply(map[string]any{"Limit": 900, "API_KEY": "synthetic", "DEBUG": true, "query": "q"})
+	want := map[string]any{"limit": 50, "API_KEY": "[redacted]", "query": "q"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("Apply() = %v, want %v", got, want)
 	}
 }

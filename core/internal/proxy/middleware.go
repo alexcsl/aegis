@@ -52,15 +52,14 @@ func sha256sum(s string) []byte {
 	return h[:]
 }
 
-// clientIP extracts the originating client IP. X-Forwarded-For is only trusted
-// when behindProxy is true; otherwise RemoteAddr is used directly.
+// clientIP extracts the client IP used for rate limiting. When behindProxy is true
+// it uses the last X-Forwarded-For entry, the only one appended by the trusted
+// reverse proxy; earlier entries are supplied by the client and can be forged.
 func clientIP(r *http.Request, behindProxy bool) string {
 	if behindProxy {
-		if fwd := r.Header.Get("X-Forwarded-For"); fwd != "" {
-			if idx := strings.Index(fwd, ","); idx != -1 {
-				return strings.TrimSpace(fwd[:idx])
-			}
-			return strings.TrimSpace(fwd)
+		fwd := strings.Join(r.Header.Values("X-Forwarded-For"), ",")
+		if ip := strings.TrimSpace(fwd[strings.LastIndex(fwd, ",")+1:]); ip != "" {
+			return ip
 		}
 	}
 	addr := r.RemoteAddr

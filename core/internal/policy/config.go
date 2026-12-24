@@ -1,9 +1,14 @@
 package policy
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
+	"io"
+	"math"
 	"net/url"
 	"os"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 )
@@ -66,15 +71,32 @@ func (m *ModifySpec) Apply(args map[string]any) map[string]any {
 		return out
 	}
 	for k, v := range m.Set {
+		for _, variant := range variants(out, k) {
+			delete(out, variant)
+		}
 		out[k] = v
 	}
 	for _, k := range m.Redact {
-		if _, ok := out[k]; ok {
-			out[k] = "[redacted]"
+		for _, variant := range variants(out, k) {
+			out[variant] = "[redacted]"
 		}
 	}
 	for _, k := range m.Remove {
-		delete(out, k)
+		for _, variant := range variants(out, k) {
+			delete(out, variant)
+		}
+	}
+	return out
+}
+
+// variants returns the keys of args that match key in any letter case. Tools with
+// a case-insensitive parser would otherwise accept an argument the policy missed.
+func variants(args map[string]any, key string) []string {
+	var out []string
+	for k := range args {
+		if strings.EqualFold(k, key) {
+			out = append(out, k)
+		}
 	}
 	return out
 }
@@ -117,6 +139,44 @@ func (c *Condition) Matches(val float64) bool {
 	return true
 }
 
+func (c *Condition) validate() error {
+	if c == nil {
+		return nil
+	}
+	set := false
+	for _, v := range []*float64{c.Gt, c.Gte, c.Lt, c.Lte} {
+		if v == nil {
+			continue
+		}
+		if math.IsNaN(*v) {
+			return errors.New("threshold must be a number")
+		}
+		set = true
+	}
+	if !set {
+		return errors.New("must set at least one of gt, gte, lt, lte")
+	}
+	return nil
+}
+
+func (t Trigger) validate() error {
+	if t.Tool != nil && len(t.Tool) == 0 {
+		return errors.New("tool list is empty; omit it to match every tool")
+	}
+	for name, c := range map[string]*Condition{
+		"tool_calls_per_minute": t.ToolCallsPerMinute,
+		"session_cost_usd":      t.SessionCostUSD,
+		"risk_score":            t.RiskScore,
+		"token_count":           t.TokenCount,
+		"tool_call_count":       t.ToolCallCount,
+	} {
+		if err := c.validate(); err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+	}
+	return nil
+}
+
 // Validate checks that Config contains only recognised values.
 // Call this after LoadConfig to catch typos in policy files at startup.
 func (cfg *Config) Validate() error {
@@ -132,6 +192,9 @@ func (cfg *Config) Validate() error {
 	for i, p := range cfg.Policies {
 		if p.Name == "" {
 			return fmt.Errorf("policy[%d] has no name", i)
+		}
+		if err := p.Trigger.validate(); err != nil {
+			return fmt.Errorf("policy %q: trigger: %w", p.Name, err)
 		}
 		if !validDecision[p.Decision] {
 			return fmt.Errorf("policy %q: invalid decision %q (must be ALLOW, DENY, DEFER, or MODIFY)", p.Name, p.Decision)
@@ -152,19 +215,62 @@ func (cfg *Config) Validate() error {
 	return nil
 }
 
-// LoadConfig reads the YAML config from path.
-// If the file does not exist, a default empty config is returned.
+// LoadConfig reads the YAML config from path. A missing or empty file, an unknown
+// field, or a blank trigger value is an error: each would otherwise weaken or
+// disable enforcement without any sign of it.
 func LoadConfig(path string) (*Config, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		if os.IsNotExist(err) {
-			return &Config{Version: 1}, nil
-		}
 		return nil, fmt.Errorf("read config %s: %w", path, err)
 	}
 	var cfg Config
-	if err := yaml.Unmarshal(data, &cfg); err != nil {
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	if err := dec.Decode(&cfg); err != nil {
+		if errors.Is(err, io.EOF) {
+			return nil, fmt.Errorf("config %s is empty", path)
+		}
+		return nil, fmt.Errorf("parse config: %w", err)
+	}
+	if err := dec.Decode(new(yaml.Node)); !errors.Is(err, io.EOF) {
+		return nil, fmt.Errorf("config %s must contain a single YAML document", path)
+	}
+	if err := rejectBlankTriggers(data); err != nil {
 		return nil, fmt.Errorf("parse config: %w", err)
 	}
 	return &cfg, nil
+}
+
+// rejectBlankTriggers finds null trigger values, which decode the same as absent
+// ones and would turn a narrow policy into one that matches every call.
+func rejectBlankTriggers(data []byte) error {
+	var raw struct {
+		Policies []map[string]yaml.Node `yaml:"policies"`
+	}
+	if err := yaml.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	for _, p := range raw.Policies {
+		if trigger, ok := p["trigger"]; ok {
+			if line := nullLine(&trigger); line != 0 {
+				return fmt.Errorf("line %d: trigger value is blank", line)
+			}
+		}
+	}
+	return nil
+}
+
+func nullLine(n *yaml.Node) int {
+	if n.Kind == yaml.AliasNode {
+		return nullLine(n.Alias)
+	}
+	if n.Tag == "!!null" {
+		return n.Line
+	}
+	for _, child := range n.Content {
+		if line := nullLine(child); line != 0 {
+			return line
+		}
+	}
+	return 0
 }

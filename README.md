@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="https://img.shields.io/badge/go-1.23-00ADD8?style=flat-square&logo=go&logoColor=white" />
+<img src="https://img.shields.io/badge/go-1.26-00ADD8?style=flat-square&logo=go&logoColor=white" />
 <img src="https://img.shields.io/badge/npm-%40aegis--ai%2Fsdk-CB3837?style=flat-square&logo=npm&logoColor=white" />
 <img src="https://img.shields.io/badge/license-MIT-green?style=flat-square" />
 <img src="https://img.shields.io/badge/status-v0.1%20MVP-orange?style=flat-square" />
@@ -149,6 +149,8 @@ available trigger fields: `tool`, `tool_calls_per_minute`, `session_cost_usd`, `
 conditions: `gt`, `gte`, `lt`, `lte`.
 decisions: `ALLOW`, `DENY`, `MODIFY`, `DEFER`.
 
+aegis refuses to start, and a reload keeps the previous config, when the file is missing or empty, contains an unknown field, or leaves a trigger value blank. to match every tool, omit `tool` or use `trigger: {}`.
+
 ### MODIFY — rewrite tool args before execution
 
 ```yaml
@@ -180,6 +182,7 @@ on `DEFER` the sdk blocks and polls `GET /v1/decisions/:id` until an operator ap
 ```bash
 curl -X POST localhost:8080/v1/decisions/<id>/resolve \
   -H "X-Aegis-Key: $AEGIS_ADMIN_KEY" \
+  -H "Content-Type: application/json" \
   -d '{"action":"approve"}'   # or "reject"
 ```
 
@@ -256,7 +259,7 @@ GET  /healthz
 
 ## self-hosting
 
-**requirements:** go 1.23+, postgres 15+, docker (optional)
+**requirements:** go 1.26+, postgres 15+, docker (optional)
 
 ```bash
 # postgres only

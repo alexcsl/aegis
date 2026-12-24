@@ -88,7 +88,11 @@ func (s *Store) Migrate(ctx context.Context) error {
 	return err
 }
 
+// The advisory lock serializes instances that start together on a new database.
+// It is released when the implicit transaction around these statements ends.
 var ddl = `
+SELECT pg_advisory_xact_lock(4711200501);
+
 CREATE TABLE IF NOT EXISTS sessions (
 	id              TEXT PRIMARY KEY,
 	agent_id        TEXT        NOT NULL,
