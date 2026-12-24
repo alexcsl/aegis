@@ -20,7 +20,7 @@ import (
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: aegis <serve|proxy> [flags]")
+		fmt.Fprint(os.Stderr, usage)
 		os.Exit(1)
 	}
 
@@ -29,10 +29,39 @@ func main() {
 		runServe(os.Args[2:])
 	case "proxy":
 		runProxy(os.Args[2:])
+	case "check":
+		exit(runCheck(os.Args[2:], os.Stdout))
+	case "decisions":
+		exit(listDecisions(operatorFromEnv(), os.Stdout))
+	case "approve", "reject":
+		if len(os.Args) != 3 {
+			exit(fmt.Errorf("usage: aegis %s <decision-id>", os.Args[1]))
+		}
+		exit(resolveDecision(operatorFromEnv(), os.Args[2], os.Args[1], os.Stdout))
 	default:
-		fmt.Fprintf(os.Stderr, "unknown command: %s\n", os.Args[1])
+		fmt.Fprintf(os.Stderr, "unknown command: %s\n%s", os.Args[1], usage)
 		os.Exit(1)
 	}
+}
+
+const usage = `usage: aegis <command> [flags]
+
+  serve       run the intercept API
+  proxy       run the MCP proxy
+  check       validate a policy config and preview decisions
+  decisions   list calls that wait for approval
+  approve ID  approve a waiting call
+  reject ID   reject a waiting call
+
+decisions, approve, and reject read AEGIS_URL and AEGIS_ADMIN_KEY.
+`
+
+func exit(err error) {
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "aegis:", err)
+		os.Exit(1)
+	}
+	os.Exit(0)
 }
 
 func runServe(args []string) {
@@ -55,11 +84,7 @@ func runServe(args []string) {
 
 	// Refuse to bind on a non-loopback address without an explicit acknowledgement
 	// that a TLS-terminating proxy is in front. Passing --behind-proxy opts in.
-	if !*behindProxy && !isLoopback(*addr) {
-		log.Fatal("aegis is about to listen on a non-loopback address over plain HTTP.\n" +
-			"Put a TLS-terminating reverse proxy (nginx, caddy, etc.) in front and\n" +
-			"restart with --behind-proxy to acknowledge this.")
-	}
+	requireSafeAddr(*addr, *behindProxy)
 
 	cfg, db := bootstrap(*cfgPath, *dbURL)
 	defer db.Close()
@@ -76,29 +101,7 @@ func runServe(args []string) {
 	// prune expired sessions on a background ticker
 	go runPruner(ctx, db, *sessionTTL)
 
-	// SIGHUP reloads aegis.config.yaml without restarting the process.
-	go func() {
-		ch := make(chan os.Signal, 1)
-		signal.Notify(ch, syscall.SIGHUP)
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ch:
-				newCfg, err := policy.LoadConfig(*cfgPath)
-				if err != nil {
-					slog.Error("sighup: load config failed", "err", err)
-					continue
-				}
-				if err := newCfg.Validate(); err != nil {
-					slog.Error("sighup: config invalid", "err", err)
-					continue
-				}
-				srv.SetConfig(newCfg)
-				slog.Info("config reloaded", "path", *cfgPath)
-			}
-		}
-	}()
+	go reloadOnHangup(ctx, *cfgPath, srv.SetConfig)
 
 	if err := srv.Start(ctx); err != nil {
 		log.Fatal(err)
@@ -107,66 +110,94 @@ func runServe(args []string) {
 
 func runProxy(args []string) {
 	fs := flag.NewFlagSet("proxy", flag.ExitOnError)
-	upstream := fs.String("upstream", "",                                 "upstream mcp server url")
-	port     := fs.String("port",     envOr("AEGIS_PROXY_PORT", "4000"), "listen port")
-	dbURL    := fs.String("db",       os.Getenv("DATABASE_URL"),         "postgres connection string")
-	apiKey   := fs.String("key",      os.Getenv("AEGIS_API_KEY"),        "api key (X-Aegis-Key)")
-	cfgPath  := fs.String("config",   "aegis.config.yaml",               "path to policy config")
+	upstream := fs.String("upstream", "", "upstream mcp server url")
+	port := fs.String("port", envOr("AEGIS_PROXY_PORT", "4000"), "listen port on 127.0.0.1, ignored when --addr is set")
+	addr := fs.String("addr", "", "listen address, for example :4000 (needs --behind-proxy unless loopback)")
+	dbURL := fs.String("db", os.Getenv("DATABASE_URL"), "postgres connection string")
+	apiKey := fs.String("key", os.Getenv("AEGIS_API_KEY"), "api key (X-Aegis-Key)")
+	cfgPath := fs.String("config", "aegis.config.yaml", "path to policy config")
+	behindProxy := fs.Bool("behind-proxy", false, "set when a TLS-terminating reverse proxy is in front of aegis")
+	timeout := fs.Duration("timeout", 5*time.Minute, "time limit for one upstream call")
+	sessionTTL := fs.Duration("session-ttl", 24*time.Hour, "how long to keep idle sessions")
 	_ = fs.Parse(args)
 
 	requireNonEmpty("--upstream", *upstream)
 	requireNonEmpty("DATABASE_URL / --db", *dbURL)
 	requireNonEmpty("AEGIS_API_KEY / --key", *apiKey)
+	warnWeakKey(*apiKey)
+	if *addr == "" {
+		*addr = "127.0.0.1:" + *port
+	}
+	requireSafeAddr(*addr, *behindProxy)
 
 	cfg, db := bootstrap(*cfgPath, *dbURL)
 	defer db.Close()
 
-	p, err := mcp.NewProxy(*upstream, *apiKey, db, cfg)
+	p, err := mcp.NewProxy(mcp.Options{
+		Upstream:    *upstream,
+		APIKey:      *apiKey,
+		BehindProxy: *behindProxy,
+		Timeout:     *timeout,
+	}, db, cfg)
 	if err != nil {
 		log.Fatalf("create mcp proxy: %v", err)
 	}
-
-	addr := ":" + *port
-	slog.Info("aegis proxy", "addr", addr, "upstream", *upstream)
+	slog.Info("aegis proxy", "addr", *addr)
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	go func() {
-		ch := make(chan os.Signal, 1)
-		signal.Notify(ch, syscall.SIGHUP)
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ch:
-				newCfg, err := policy.LoadConfig(*cfgPath)
-				if err != nil {
-					slog.Error("sighup: load config failed", "err", err)
-					continue
-				}
-				if err := newCfg.Validate(); err != nil {
-					slog.Error("sighup: config invalid", "err", err)
-					continue
-				}
-				p.SetConfig(newCfg)
-				slog.Info("config reloaded", "path", *cfgPath)
-			}
-		}
-	}()
+	go runPruner(ctx, db, *sessionTTL)
+	go reloadOnHangup(ctx, *cfgPath, p.SetConfig)
 
-	if err := p.ListenAndServe(ctx, addr); err != nil {
+	if err := p.ListenAndServe(ctx, *addr); err != nil {
 		log.Fatal(err)
 	}
 }
 
-func bootstrap(cfgPath, dbURL string) (*policy.Config, *store.Store) {
-	cfg, err := policy.LoadConfig(cfgPath)
-	if err != nil {
-		log.Fatalf("load config: %v", err)
+// reloadOnHangup applies the config at path on SIGHUP. An invalid config is logged
+// and the previous one stays active.
+func reloadOnHangup(ctx context.Context, path string, apply func(*policy.Config)) {
+	ch := make(chan os.Signal, 1)
+	signal.Notify(ch, syscall.SIGHUP)
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ch:
+			cfg, err := loadConfig(path)
+			if err != nil {
+				slog.Error("sighup: config rejected", "err", err)
+				continue
+			}
+			apply(cfg)
+			slog.Info("config reloaded", "path", path)
+		}
 	}
-	if err := cfg.Validate(); err != nil {
-		log.Fatalf("invalid config: %v", err)
+}
+
+func loadConfig(path string) (*policy.Config, error) {
+	cfg, err := policy.LoadConfig(path)
+	if err != nil {
+		return nil, err
+	}
+	return cfg, cfg.Validate()
+}
+
+// requireSafeAddr refuses a non-loopback address unless the operator confirms that
+// a TLS-terminating proxy is in front.
+func requireSafeAddr(addr string, behindProxy bool) {
+	if !behindProxy && !isLoopback(addr) {
+		log.Fatal("aegis is about to listen on a non-loopback address over plain HTTP.\n" +
+			"Put a TLS-terminating reverse proxy (nginx, caddy, etc.) in front and\n" +
+			"restart with --behind-proxy to acknowledge this.")
+	}
+}
+
+func bootstrap(cfgPath, dbURL string) (*policy.Config, *store.Store) {
+	cfg, err := loadConfig(cfgPath)
+	if err != nil {
+		log.Fatalf("config: %v", err)
 	}
 	ctx := context.Background()
 	db, err := store.New(ctx, dbURL)
@@ -198,14 +229,6 @@ func runPruner(ctx context.Context, db *store.Store, ttl time.Duration) {
 	}
 }
 
-func runUntilSignal(fn func(context.Context) error) {
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
-	if err := fn(ctx); err != nil {
-		log.Fatal(err)
-	}
-}
-
 func requireNonEmpty(name, val string) {
 	if val == "" {
 		log.Fatalf("%s is required", name)
@@ -215,7 +238,7 @@ func requireNonEmpty(name, val string) {
 // warnWeakKey logs a warning when the API key is obviously too short or
 // matches a known insecure default value.
 func warnWeakKey(key string) {
-	weakDefaults := []string{"dev-key", "changeme", "test", "secret", "password", "aegis"}
+	weakDefaults := []string{"dev-key", "changeme", "your-secret-key-here", "test", "secret", "password", "aegis"}
 	if len(key) < 32 {
 		slog.Warn("AEGIS_API_KEY is shorter than 32 characters — use a strong random key in production (e.g. openssl rand -hex 32)")
 	}

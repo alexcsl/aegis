@@ -1,4 +1,4 @@
-package proxy
+package gate
 
 import (
 	"testing"
@@ -14,8 +14,8 @@ func TestValidateIDAcceptsValid(t *testing.T) {
 		"A1b2C3d4E5f6G7h8I9j0",
 	}
 	for _, id := range valid {
-		if err := validateID(id); err != nil {
-			t.Errorf("validateID(%q) unexpected error: %v", id, err)
+		if err := ValidateID(id); err != nil {
+			t.Errorf("ValidateID(%q) unexpected error: %v", id, err)
 		}
 	}
 }
@@ -25,7 +25,7 @@ func TestValidateIDRejectsTooLong(t *testing.T) {
 	for i := range long {
 		long[i] = 'a'
 	}
-	if err := validateID(string(long)); err == nil {
+	if err := ValidateID(string(long)); err == nil {
 		t.Error("validateID should reject id longer than 128 chars")
 	}
 }
@@ -39,8 +39,8 @@ func TestValidateIDRejectsSpecialChars(t *testing.T) {
 		"id;drop",
 	}
 	for _, id := range bad {
-		if err := validateID(id); err == nil {
-			t.Errorf("validateID(%q) should have returned an error", id)
+		if err := ValidateID(id); err == nil {
+			t.Errorf("ValidateID(%q) should have returned an error", id)
 		}
 	}
 }

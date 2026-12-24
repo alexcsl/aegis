@@ -89,6 +89,7 @@ and all standard hop-by-hop headers before forwarding to the upstream mcp server
 
 before exposing aegis to any network traffic outside localhost:
 
+- [ ] set `AEGIS_ADMIN_KEY` to a different strong key, and never give it to an agent
 - [ ] generate a strong api key: `openssl rand -hex 32`
 - [ ] set a strong postgres password: `openssl rand -hex 32`
 - [ ] start with `--behind-proxy` and put a tls-terminating reverse proxy in front
@@ -100,9 +101,9 @@ before exposing aegis to any network traffic outside localhost:
 
 ## defer approval boundary
 
-`DEFER` suspends a tool call until a human approves it. Approval (`POST /v1/decisions/:id/resolve`) and listing (`GET /v1/decisions`) are guarded by an admin key (`AEGIS_ADMIN_KEY`). If you do not set one, these endpoints fall back to `AEGIS_API_KEY` — the same key your agents hold — which means an agent could approve its own deferred calls. Set a distinct `AEGIS_ADMIN_KEY` in any deployment where agents are not fully trusted; aegis logs a warning at startup when it is unset.
+`DEFER` suspends a tool call until a human approves it. Approval (`POST /v1/decisions/:id/resolve`) and listing (`GET /v1/decisions`) are guarded by an admin key (`AEGIS_ADMIN_KEY`). If it is unset or equal to `AEGIS_API_KEY`, these endpoints return HTTP 503, so an agent can never approve its own calls.
 
-## known limitations (v0.2)
+## known limitations
 
 - no built-in tls
 - no multi-tenancy; single api key per deployment

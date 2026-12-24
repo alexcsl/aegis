@@ -4,41 +4,18 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"sync/atomic"
 	"time"
 
+	"github.com/aegis-ai/aegis/internal/gate"
 	"github.com/aegis-ai/aegis/internal/policy"
-	"github.com/aegis-ai/aegis/internal/scorer"
 	"github.com/aegis-ai/aegis/internal/store"
 )
-
-// liveCfg holds the hot-swappable parts of the server configuration.
-// Replaced atomically on SIGHUP reload.
-type liveCfg struct {
-	eval    *policy.Evaluator
-	scoring scorer.ScoringConfig
-}
-
-// newLiveCfg builds a liveCfg from a loaded policy config.
-func newLiveCfg(cfg *policy.Config) *liveCfg {
-	sc := scorer.ScoringConfig{SensitiveScore: cfg.Scoring.SensitiveToolScore}
-	if len(cfg.Scoring.SensitiveTools) > 0 {
-		sc.SensitiveTools = make(map[string]bool, len(cfg.Scoring.SensitiveTools))
-		for _, t := range cfg.Scoring.SensitiveTools {
-			sc.SensitiveTools[t] = true
-		}
-	}
-	return &liveCfg{
-		eval:    policy.NewEvaluator(cfg),
-		scoring: sc,
-	}
-}
 
 // Server is the aegis intercept API.
 type Server struct {
 	addr    string
 	store   *store.Store
-	live    atomic.Pointer[liveCfg]
+	engine  *gate.Engine
 	httpSrv *http.Server
 }
 
@@ -46,18 +23,18 @@ type Server struct {
 // adminKey must differ from apiKey; otherwise administrator endpoints are disabled.
 func NewServer(addr, apiKey, adminKey string, cfg *policy.Config, db *store.Store, behindProxy bool) *Server {
 	s := &Server{
-		addr:  addr,
-		store: db,
+		addr:   addr,
+		store:  db,
+		engine: gate.NewEngine(db, cfg),
 	}
-	s.live.Store(newLiveCfg(cfg))
 
 	mux := http.NewServeMux()
-	auth := authMiddleware(apiKey, behindProxy)
-	adminAuth := authMiddleware(adminKey, behindProxy)
+	auth := gate.Auth(apiKey, behindProxy)
+	adminAuth := gate.Auth(adminKey, behindProxy)
 	if adminKey == "" || adminKey == apiKey {
 		adminAuth = func(http.Handler) http.Handler {
 			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				writeError(w, http.StatusServiceUnavailable, "administrator operations require a separate AEGIS_ADMIN_KEY")
+				gate.WriteError(w, http.StatusServiceUnavailable, "administrator operations require a separate AEGIS_ADMIN_KEY")
 			})
 		}
 	}
@@ -83,7 +60,7 @@ func NewServer(addr, apiKey, adminKey string, cfg *policy.Config, db *store.Stor
 
 	s.httpSrv = &http.Server{
 		Addr:           addr,
-		Handler:        loggingMiddleware(requestIDMiddleware(mux)),
+		Handler:        requestIDMiddleware(loggingMiddleware(mux)),
 		ReadTimeout:    10 * time.Second,
 		WriteTimeout:   30 * time.Second,
 		IdleTimeout:    120 * time.Second,
@@ -95,7 +72,7 @@ func NewServer(addr, apiKey, adminKey string, cfg *policy.Config, db *store.Stor
 // SetConfig atomically replaces the evaluator and scoring config.
 // Safe to call concurrently with in-flight requests.
 func (s *Server) SetConfig(cfg *policy.Config) {
-	s.live.Store(newLiveCfg(cfg))
+	s.engine.SetConfig(cfg)
 }
 
 // Start runs the server until ctx is cancelled, then shuts down gracefully.
