@@ -69,7 +69,7 @@ For local development without the core running, set `failOpen: true`:
 ```typescript
 const aegis = new Aegis({
   agentId:  'dev-agent',
-  failOpen: true,   // allow calls through when core is down — dev only
+  failOpen: true,   // allow calls through when core is down, dev only
 })
 ```
 

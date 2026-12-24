@@ -55,8 +55,11 @@ jobs:
           govulncheck ./...
 
   typescript:
-    name: typescript
+    name: typescript (node ${{ matrix.node }})
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node: ["18", "22"]
     defaults:
       run:
         working-directory: sdk/typescript
@@ -65,7 +68,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: ${{ matrix.node }}
           cache: npm
           cache-dependency-path: sdk/typescript/package-lock.json
 
