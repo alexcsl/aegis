@@ -7,7 +7,7 @@
 - **MCP proxy policy bypass:** Go matches JSON keys case-insensitively and keeps the last duplicate, so a request such as `{"method":"tools/call","Method":"ping",...}` was forwarded without policy evaluation while a case-sensitive upstream still ran the tool. Duplicate fields and case variants of known fields are now rejected.
 - **Policy config fails closed:** A missing or empty `aegis.config.yaml` used to load as an empty policy that allowed every call. Misspelled fields were ignored, and a blank trigger value matched every call. All of these are now startup errors, and a `SIGHUP` reload keeps the previous config.
 - **Auth rate limit evasion:** With `--behind-proxy`, the limiter used the first `X-Forwarded-For` entry, which the client controls. It now uses the last entry, appended by the reverse proxy.
-- **MCP `MODIFY` fails closed:** The original arguments were forwarded if the rewritten request could not be encoded. The call is now rejected.
+- **MCP `MODIFY` fails closed:** The original arguments were forwarded if the rewritten request could not be encoded. The call is now rejected. `MODIFY` also covers case variants of the argument names it governs, over MCP and the API.
 - **Weak key warning no longer logs the key.**
 - **Patched toolchain and dependencies:** Go 1.26.12 and pgx 5.13.0.
 

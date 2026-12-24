@@ -8,6 +8,7 @@ import (
 	"math"
 	"net/url"
 	"os"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 )
@@ -70,15 +71,32 @@ func (m *ModifySpec) Apply(args map[string]any) map[string]any {
 		return out
 	}
 	for k, v := range m.Set {
+		for _, variant := range variants(out, k) {
+			delete(out, variant)
+		}
 		out[k] = v
 	}
 	for _, k := range m.Redact {
-		if _, ok := out[k]; ok {
-			out[k] = "[redacted]"
+		for _, variant := range variants(out, k) {
+			out[variant] = "[redacted]"
 		}
 	}
 	for _, k := range m.Remove {
-		delete(out, k)
+		for _, variant := range variants(out, k) {
+			delete(out, variant)
+		}
+	}
+	return out
+}
+
+// variants returns the keys of args that match key in any letter case. Tools with
+// a case-insensitive parser would otherwise accept an argument the policy missed.
+func variants(args map[string]any, key string) []string {
+	var out []string
+	for k := range args {
+		if strings.EqualFold(k, key) {
+			out = append(out, k)
+		}
 	}
 	return out
 }
