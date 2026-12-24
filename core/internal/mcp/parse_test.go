@@ -130,3 +130,14 @@ func TestForwardNormalizesBodyEncodingHeaders(t *testing.T) {
 		t.Errorf("Content-Encoding = %q, want none", ce)
 	}
 }
+
+func TestForwardedArgumentsMatchTheAuditTrail(t *testing.T) {
+	db := testdb.New(t)
+	_, received := send(t, func(u string) (*Proxy, error) {
+		return NewProxy(Options{Upstream: u, APIKey: "synthetic-agent"}, db.Store, &policy.Config{})
+	}, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"read","arguments":{"path":"safe","path":"other","in":{"a":1,"a":2}}}}`)
+	want := `{"id":1,"jsonrpc":"2.0","method":"tools/call","params":{"arguments":{"in":{"a":2},"path":"other"},"name":"read"}}`
+	if len(received) != 1 || received[0] != want {
+		t.Fatalf("forwarded %q, want %q", received, want)
+	}
+}

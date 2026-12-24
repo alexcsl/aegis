@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"log/slog"
+	"net"
 	"os"
 	"os/signal"
 	"strings"
@@ -254,13 +255,11 @@ func warnWeakKey(key string) {
 // isLoopback reports whether addr is bound to a loopback interface only.
 // Addresses that bind all interfaces (0.0.0.0, ::) are not loopback.
 func isLoopback(addr string) bool {
-	loopbacks := []string{"127.", "localhost:", "[::1]:"}
-	for _, prefix := range loopbacks {
-		if strings.HasPrefix(addr, prefix) {
-			return true
-		}
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return false
 	}
-	return false
+	return host == "localhost" || net.ParseIP(host).IsLoopback()
 }
 
 func envOr(key, fallback string) string {

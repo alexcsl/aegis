@@ -65,13 +65,3 @@ func decodeField(fields map[string]json.RawMessage, key string, dst any) error {
 	}
 	return nil
 }
-
-// withField returns object re-encoded with key set to value.
-func withField(object map[string]json.RawMessage, key string, value any) ([]byte, error) {
-	raw, err := json.Marshal(value)
-	if err != nil {
-		return nil, err
-	}
-	object[key] = raw
-	return json.Marshal(object)
-}
