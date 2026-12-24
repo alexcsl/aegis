@@ -113,7 +113,7 @@ export class Aegis {
         case 'ALLOW':
           return run()
         case 'MODIFY':
-          if (!response.modified_args) {
+          if (Object.prototype.toString.call(response.modified_args) !== '[object Object]') {
             throw new DeniedError(tool.name, { ...response, reason: 'policy modified the call but sent no arguments' })
           }
           return tool.execute(response.modified_args as TArgs)

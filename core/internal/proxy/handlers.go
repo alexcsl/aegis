@@ -35,7 +35,7 @@ type interceptResponse struct {
 	// DecisionID is set on DEFER: the id the SDK polls for resolution.
 	DecisionID string `json:"decision_id,omitempty"`
 	// ModifiedArgs is set on MODIFY: the rewritten args the SDK must execute with.
-	ModifiedArgs map[string]any `json:"modified_args,omitempty"`
+	ModifiedArgs map[string]any `json:"modified_args,omitzero"`
 }
 
 func (s *Server) handleIntercept(w http.ResponseWriter, r *http.Request) {
