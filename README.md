@@ -83,8 +83,19 @@ docker compose exec aegis /aegis check --config /aegis.config.yaml read_file del
 
 **2. install the sdk**
 
+build it from your clone, then install it in your app:
+
 ```bash
-npm install @aegis-ai-observable/sdk
+(cd sdk/typescript && npm ci && npm run build)
+cd /path/to/your-app && npm install /path/to/aegis/sdk/typescript
+```
+
+once 0.3.0 is on npm, `npm install @aegis-ai-observable/sdk@^0.3.0` replaces both steps. do not use 0.1.0 from npm. it runs the tool on `DEFER` and ignores `MODIFY`.
+
+for python, install from this repository. the `aegis-sdk` package on pypi is an unrelated project:
+
+```bash
+pip install "aegis-ai-observable @ git+https://github.com/alexcsl/aegis#subdirectory=sdk/python"
 ```
 
 **3. wrap your tools**

@@ -4,6 +4,11 @@ from typing import Any
 
 import httpx
 
+# No connection to the core could be opened. Later failures, such as an error status,
+# a reset, or a timeout, must never trigger fail_open: an agent can provoke those with
+# crafted arguments.
+UNREACHABLE = (httpx.ConnectError, httpx.ConnectTimeout)
+
 from ._types import InterceptRequest, InterceptResponse, PendingDecision
 
 

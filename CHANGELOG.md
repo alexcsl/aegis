@@ -16,8 +16,16 @@
 - **Cost cap:** `session_cost_usd` now includes the current call. One expensive call could previously pass any cap.
 - **Docker:** The container runs as an unprivileged user with a read-only filesystem and no capabilities, and Compose publishes port 8080 on loopback only.
 
+- **SDK `failOpen`:** It ran the tool on any error, including an HTTP 400 that an agent can cause with crafted arguments. It now applies only when no connection to the core can be opened.
+- **SDK `MODIFY`:** A response without `modified_args` ran the tool with the original arguments. It is now blocked.
+- **SDK argument changes:** A tool could run with arguments that changed while a `DEFER` waited for approval. The SDKs now block a call whose arguments differ from the ones the policy evaluated.
+- **Python argument visibility:** The SDK could send a policy an incomplete view of the arguments, for example when a tool had no readable signature. It now blocks such calls.
+- **Python package name:** The docs told users to run `pip install aegis-sdk`, which installs an unrelated project. The package is now `aegis-ai-observable`, installed from this repository.
+
 ### features
 
+- SDK tools can report cost and tokens (`costUsd` and `tokenCount`, or `cost_usd` and `token_count` in Python). Before this, SDK users could not make cost and token policies apply.
+- TypeScript `wrap` keeps extra tool fields such as `parameters`.
 - `aegis check` validates a policy file and previews the decision for each tool you name.
 - `aegis decisions`, `aegis approve`, and `aegis reject` handle deferred calls from the command line.
 - MCP calls are written to the audit log with redacted arguments, as API calls are.
@@ -25,6 +33,8 @@
 
 ### fixes
 
+- Python: `MODIFY` works for tools with positional-only and `*args` parameters.
+- Python: an explicit `url` now overrides `AEGIS_URL`, and policies see `**kwargs` arguments by name.
 - MCP `MODIFY` keeps `_meta` and other `params` fields, and no longer rounds large integers.
 - `aegis serve` and `aegis proxy` can start at the same time on a new database. One of them could previously exit with a duplicate key error during migration.
 

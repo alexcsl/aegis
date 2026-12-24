@@ -1,5 +1,30 @@
 import type { InterceptRequest, InterceptResponse, PendingDecision } from './types.js'
 
+const REQUEST_TIMEOUT_MS = 30_000
+
+const CONNECT_FAILURES = new Set([
+  'ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH', 'UND_ERR_CONNECT_TIMEOUT',
+])
+
+// UnreachableError means no connection to the core could be opened. Later failures,
+// such as an error status, a reset, or a timeout, must never trigger failOpen: an
+// agent can provoke those with crafted arguments.
+export class UnreachableError extends Error {
+  constructor(cause: unknown) {
+    super(cause instanceof Error ? cause.message : String(cause))
+    this.name = 'UnreachableError'
+  }
+}
+
+async function send(url: string, init: RequestInit): Promise<Response> {
+  try {
+    return await fetch(url, { ...init, redirect: 'error', signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) })
+  } catch (err) {
+    const cause = (err as { cause?: { code?: string } }).cause
+    throw cause?.code && CONNECT_FAILURES.has(cause.code) ? new UnreachableError(cause) : err
+  }
+}
+
 export class AegisClient {
   private readonly base: string
   private readonly apiKey: string
@@ -10,13 +35,14 @@ export class AegisClient {
   }
 
   async intercept(req: InterceptRequest): Promise<InterceptResponse> {
-    const res = await fetch(`${this.base}/v1/intercept`, {
+    const body = JSON.stringify(req)
+    const res = await send(`${this.base}/v1/intercept`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         'X-Aegis-Key': this.apiKey,
       },
-      body: JSON.stringify(req),
+      body,
     })
 
     if (!res.ok) {
@@ -30,7 +56,7 @@ export class AegisClient {
   // getDecision polls a deferred decision for its current resolution status.
   async getDecision(id: string, agentId: string): Promise<PendingDecision> {
     const url = `${this.base}/v1/decisions/${encodeURIComponent(id)}?agent_id=${encodeURIComponent(agentId)}`
-    const res = await fetch(url, {
+    const res = await send(url, {
       method: 'GET',
       headers: { 'X-Aegis-Key': this.apiKey },
     })

@@ -4,7 +4,8 @@ Shows how to wrap tools used with the OpenAI Agents SDK using the async
 AsyncAegis client — the natural fit since the Agents SDK is async-first.
 
 Requirements:
-    pip install aegis-sdk openai-agents
+    pip install "aegis-ai-observable @ git+https://github.com/alexcsl/aegis#subdirectory=sdk/python"
+    pip install openai-agents
 """
 
 import asyncio
