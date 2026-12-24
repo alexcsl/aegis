@@ -177,22 +177,29 @@ func (p *Proxy) handleRPC(w http.ResponseWriter, r *http.Request) {
 	}
 
 	switch res.Action {
-	case "ALLOW":
-	case "MODIFY":
-		newParams, err := withField(params, "arguments", res.Args)
-		if err == nil {
-			body, err = withField(req, "params", json.RawMessage(newParams))
-		}
-		if err != nil {
-			slog.Error("mcp: rewrite arguments", "err", err)
-			writeRPCError(w, reqID, -32603, "could not apply policy modification")
-			return
-		}
+	case "ALLOW", "MODIFY":
 	case "DEFER":
 		writeRPCError(w, reqID, -32603, fmt.Sprintf("policy %q requires human approval, which the mcp proxy does not support; use the SDK", res.Policy))
 		return
 	default:
 		writeRPCError(w, reqID, -32603, fmt.Sprintf("denied by policy %q: %s", res.Policy, res.Reason))
+		return
+	}
+
+	// Encode the decided arguments instead of passing the original bytes through.
+	// Nested duplicate keys could otherwise reach the upstream with other values.
+	if res.Args != nil {
+		params["arguments"], err = json.Marshal(res.Args)
+	}
+	if err == nil {
+		req["params"], err = json.Marshal(params)
+	}
+	if err == nil {
+		body, err = json.Marshal(req)
+	}
+	if err != nil {
+		slog.Error("mcp: encode call", "err", err)
+		writeRPCError(w, reqID, -32603, "could not encode the evaluated call")
 		return
 	}
 	p.send(w, r, body)
@@ -210,7 +217,7 @@ func sessionID(h http.Header, agentID string) string {
 	return "mcp-" + hex.EncodeToString(sum[:16])
 }
 
-// send forwards body, the exact bytes that were evaluated, to the upstream.
+// send forwards body to the upstream.
 func (p *Proxy) send(w http.ResponseWriter, r *http.Request, body []byte) {
 	ctx, cancel := context.WithTimeout(r.Context(), p.opts.Timeout)
 	defer cancel()
