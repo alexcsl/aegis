@@ -100,3 +100,27 @@ func TestOtherMethodsPassThroughUnchanged(t *testing.T) {
 		t.Fatalf("forwarded %q, want the original body", received)
 	}
 }
+
+// Upstreams that honor charset=utf-7 would decode "+AG0-ethod" as "method".
+func TestForwardNormalizesBodyEncodingHeaders(t *testing.T) {
+	var got http.Header
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Header.Clone()
+	}))
+	defer upstream.Close()
+	p, err := NewProxy(upstream.URL, "synthetic-agent", nil, &policy.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest("POST", "/", strings.NewReader(`{"+AG0-ethod":"tools/call"}`))
+	r.Header.Set("X-Aegis-Key", "synthetic-agent")
+	r.Header.Set("Content-Type", "application/json; charset=utf-7")
+	r.Header.Set("Content-Encoding", "identity")
+	p.Handler().ServeHTTP(httptest.NewRecorder(), r)
+	if ct := got.Values("Content-Type"); len(ct) != 1 || ct[0] != "application/json" {
+		t.Errorf("Content-Type = %q, want application/json", ct)
+	}
+	if ce := got.Get("Content-Encoding"); ce != "" {
+		t.Errorf("Content-Encoding = %q, want none", ce)
+	}
+}

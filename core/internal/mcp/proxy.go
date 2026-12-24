@@ -296,6 +296,9 @@ func (p *Proxy) forward(w http.ResponseWriter, r *http.Request, body []byte) {
 	for _, h := range hopHeaders {
 		req.Header.Del(h)
 	}
+	// The body was parsed as plain UTF-8 JSON, so the upstream must decode it that way.
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Del("Content-Encoding")
 
 	resp, err := p.client.Do(req)
 	if err != nil {
