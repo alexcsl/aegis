@@ -295,8 +295,37 @@ describe('Aegis over HTTP', () => {
     assert.equal(ran, false)
   })
 
+  it('blocks when the connection drops after it opens, even when failOpen is true', async () => {
+    const server = createServer((req) => { req.socket.destroy() })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    try {
+      let ran = false
+      const aegis = new Aegis({ url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, apiKey: 'k', failOpen: true })
+      await assert.rejects(() => aegis.wrap({ name: 't', execute: async () => { ran = true } }).execute({}))
+      assert.equal(ran, false)
+    } finally {
+      server.close()
+    }
+  })
+
+  it('blocks an estimate that is not a finite, non-negative number', async () => {
+    await withCore(200, allowResponse(), async (url) => {
+      const aegis = new Aegis({ url, apiKey: 'k', failOpen: true })
+      for (const bad of [NaN, Infinity, -1, undefined as any]) {
+        for (const field of ['costUsd', 'tokenCount']) {
+          let ran = false
+          const tool = aegis.wrap({ name: 't', [field]: () => bad, execute: async () => { ran = true } })
+          await assert.rejects(() => tool.execute({}), RangeError)
+          assert.equal(ran, false)
+        }
+      }
+    })
+  })
+
   it('runs the tool when the core is down and failOpen is true', async () => {
-    const aegis = new Aegis({ url: 'http://127.0.0.1:1', apiKey: 'k', failOpen: true })
+    let closed = ''
+    await withCore(200, {}, async (url) => { closed = url })
+    const aegis = new Aegis({ url: closed, apiKey: 'k', failOpen: true })
     assert.equal(await aegis.wrap(makeTool('t', 'ran')).execute({}), 'ran')
   })
 

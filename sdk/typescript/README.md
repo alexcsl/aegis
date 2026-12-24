@@ -73,7 +73,7 @@ const aegis = new Aegis({
 })
 ```
 
-`failOpen` applies only when no response arrives. Error responses still block the call. Never use `failOpen: true` in production.
+`failOpen` applies only when no connection to the core can be opened. Any later failure still blocks the call. Never use `failOpen: true` in production.
 
 ## running the core
 

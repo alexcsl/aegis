@@ -54,8 +54,8 @@ export interface AegisConfig {
   agentId?: string
   onDeny?: (response: InterceptResponse, toolName: string) => void
   /**
-   * When true, the tool call proceeds as if it were ALLOW when no response
-   * arrives from the Aegis core. Error responses still block the call.
+   * When true, the tool call proceeds as if it were ALLOW when no connection
+   * to the Aegis core can be opened. Any later failure still blocks the call.
    *
    * Default: false (fail-closed). Only set this in local dev environments where
    * the core is not running. Never use in production.

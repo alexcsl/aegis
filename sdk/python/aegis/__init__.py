@@ -5,6 +5,7 @@ import asyncio
 import concurrent.futures
 import functools
 import inspect
+import math
 import os
 import threading
 import uuid
@@ -130,7 +131,7 @@ class AsyncAegis:
                         tool=tool_name,
                         args=args_dict,
                         cost_usd=_estimate(cost_usd, args_dict),
-                        token_count=int(_estimate(token_count, args_dict)),
+                        token_count=math.ceil(_estimate(token_count, args_dict)),
                     )
                 )
             except UNREACHABLE as exc:
@@ -252,7 +253,7 @@ class Aegis:
                             tool=tool_name,
                             args=args_dict,
                             cost_usd=_estimate(cost_usd, args_dict),
-                            token_count=int(_estimate(token_count, args_dict)),
+                            token_count=math.ceil(_estimate(token_count, args_dict)),
                         )
                     )
                 )
@@ -309,7 +310,12 @@ async def _call(fn: Callable, args: tuple, kwargs: dict) -> Any:
 
 
 def _estimate(value: Estimate, args: dict[str, Any]) -> float:
-    return value(args) if callable(value) else value
+    n = value(args) if callable(value) else value
+    if not math.isfinite(n) or n < 0:
+        raise ValueError(
+            f"aegis: cost_usd and token_count must be finite and non-negative, got {n}"
+        )
+    return n
 
 
 def _modified_args(tool: str, response: InterceptResponse) -> dict[str, Any]:
@@ -320,16 +326,24 @@ def _modified_args(tool: str, response: InterceptResponse) -> dict[str, Any]:
 
 
 def _bind_args(fn: Callable, args: tuple, kwargs: dict) -> dict[str, Any]:
-    """Serialize positional + keyword arguments into a plain dict."""
+    """Name every argument, or raise if a policy could not see one of them."""
     try:
         sig = inspect.signature(fn)
-        bound = sig.bind(*args, **kwargs)
-        bound.apply_defaults()
-        result = dict(bound.arguments)
-        # Flatten **kwargs so policies see, and can modify, each argument by name.
-        for param in sig.parameters.values():
-            if param.kind is inspect.Parameter.VAR_KEYWORD:
-                result.update(result.pop(param.name))
-        return result
     except (TypeError, ValueError):
+        if args:
+            raise RuntimeError(
+                "aegis: this tool has no readable signature, so pass its arguments by keyword"
+            ) from None
         return dict(kwargs)
+    bound = sig.bind(*args, **kwargs)
+    bound.apply_defaults()
+    result = dict(bound.arguments)
+    # Flatten **kwargs so policies see, and can modify, each argument by name.
+    for param in sig.parameters.values():
+        if param.kind is inspect.Parameter.VAR_KEYWORD:
+            extra = result.pop(param.name)
+            clash = set(result) & set(extra)
+            if clash:
+                raise RuntimeError(f"aegis: ambiguous arguments {sorted(clash)}")
+            result.update(extra)
+    return result

@@ -276,7 +276,7 @@ class TestWrapDefer:
 class TestFailOpen:
     async def test_blocks_by_default_when_core_unreachable(self):
         aegis = make_aegis(fail_open=False)
-        aegis._client.intercept = AsyncMock(side_effect=ConnectionError("ECONNREFUSED"))
+        aegis._client.intercept = AsyncMock(side_effect=httpx.ConnectError("ECONNREFUSED"))
 
         @aegis.wrap
         async def search(query: str) -> str:
@@ -287,7 +287,7 @@ class TestFailOpen:
 
     async def test_allows_through_when_fail_open(self):
         aegis = make_aegis(fail_open=True)
-        aegis._client.intercept = AsyncMock(side_effect=ConnectionError("ECONNREFUSED"))
+        aegis._client.intercept = AsyncMock(side_effect=httpx.ConnectError("ECONNREFUSED"))
 
         @aegis.wrap
         async def search(query: str) -> str:
@@ -400,3 +400,53 @@ class TestHTTP:
         body = json.loads(route.calls[0].request.content)
         assert body["cost_usd"] == 0.25
         assert body["token_count"] == 4
+
+    @pytest.mark.parametrize("error", [httpx.ReadError, httpx.WriteError, httpx.ReadTimeout, httpx.RemoteProtocolError])
+    @respx.mock
+    async def test_failure_after_connecting_blocks_even_with_fail_open(self, error):
+        respx.post("http://core/v1/intercept").mock(side_effect=error)
+        ran = []
+
+        async def tool():
+            ran.append(1)
+
+        with pytest.raises(error):
+            await make_aegis(url="http://core", fail_open=True).wrap(tool)()
+        assert ran == []
+
+
+class TestArgumentVisibility:
+    async def test_blocks_arguments_a_policy_cannot_see(self):
+        aegis = make_aegis()
+        aegis._client.intercept = AsyncMock(return_value=allow_response())
+        ran = []
+
+        async def positional_only(path, /, **options):
+            ran.append(path)
+
+        with pytest.raises(RuntimeError, match="ambiguous"):
+            await aegis.wrap(positional_only)("/etc", path="/tmp")
+
+        class NoSignature:
+            __signature__ = "unreadable"
+
+            def __call__(self, path):
+                ran.append(path)
+
+        with pytest.raises(RuntimeError, match="by keyword"):
+            await aegis.wrap(NoSignature(), name="tool")("/etc")
+        assert ran == []
+
+    @pytest.mark.parametrize("bad", [float("nan"), float("inf"), -1])
+    @pytest.mark.parametrize("field", ["cost_usd", "token_count"])
+    async def test_invalid_estimate_blocks(self, field, bad):
+        aegis = make_aegis(fail_open=True)
+        aegis._client.intercept = AsyncMock(return_value=allow_response())
+        ran = []
+
+        async def tool():
+            ran.append(1)
+
+        with pytest.raises(ValueError):
+            await aegis.wrap(tool, **{field: bad})()
+        assert ran == []

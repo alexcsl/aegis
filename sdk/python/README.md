@@ -42,6 +42,6 @@ Report the expected cost and tokens so budget policies apply:
 ask = aegis.wrap(ask_model, cost_usd=0.02, token_count=lambda args: len(args["prompt"]) // 4)
 ```
 
-`fail_open=True` runs the tool when the core cannot be reached. Error responses still block the call.
+`fail_open=True` runs the tool when no connection to the core can be opened. Any later failure still blocks the call.
 
 See the [full docs](https://github.com/alexcsl/aegis) for DEFER, MODIFY, and framework integrations.

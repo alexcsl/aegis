@@ -2,8 +2,12 @@ import type { InterceptRequest, InterceptResponse, PendingDecision } from './typ
 
 const REQUEST_TIMEOUT_MS = 30_000
 
-// UnreachableError means no response arrived from the core. Any response, including
-// an error status, is an answer from the core and must never trigger failOpen: an
+const CONNECT_FAILURES = new Set([
+  'ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH', 'UND_ERR_CONNECT_TIMEOUT',
+])
+
+// UnreachableError means no connection to the core could be opened. Later failures,
+// such as an error status, a reset, or a timeout, must never trigger failOpen: an
 // agent can provoke those with crafted arguments.
 export class UnreachableError extends Error {
   constructor(cause: unknown) {
@@ -16,7 +20,8 @@ async function send(url: string, init: RequestInit): Promise<Response> {
   try {
     return await fetch(url, { ...init, redirect: 'error', signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) })
   } catch (err) {
-    throw new UnreachableError(err)
+    const cause = (err as { cause?: { code?: string } }).cause
+    throw cause?.code && CONNECT_FAILURES.has(cause.code) ? new UnreachableError(cause) : err
   }
 }
 

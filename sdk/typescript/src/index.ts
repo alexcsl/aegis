@@ -13,8 +13,14 @@ export type {
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 
-const estimate = <TArgs>(value: number | ((args: TArgs) => number) | undefined, args: TArgs): number | undefined =>
-  typeof value === 'function' ? value(args) : value
+// JSON turns NaN and Infinity into null, which the core would count as zero.
+const estimate = <TArgs>(value: number | ((args: TArgs) => number) | undefined, args: TArgs): number => {
+  const n = typeof value === 'function' ? value(args) : value ?? 0
+  if (!Number.isFinite(n) || n < 0) {
+    throw new RangeError(`aegis: costUsd and tokenCount must be finite and non-negative, got ${n}`)
+  }
+  return n
+}
 
 // thrown when a tool call is blocked by an aegis policy.
 export class DeniedError extends Error {
@@ -71,7 +77,7 @@ export class Aegis {
   ): AegisTool<TArgs, TResult> {
     const execute = async (args: TArgs): Promise<TResult> => {
       const costUsd = estimate(tool.costUsd, args)
-      const tokenCount = estimate(tool.tokenCount, args)
+      const tokenCount = Math.ceil(estimate(tool.tokenCount, args))
       let response: InterceptResponse
       try {
         response = await this.client.intercept({
@@ -79,8 +85,8 @@ export class Aegis {
           agent_id: this.agentId,
           tool: tool.name,
           args: args as Record<string, unknown>,
-          ...(costUsd !== undefined && { cost_usd: costUsd }),
-          ...(tokenCount !== undefined && { token_count: tokenCount }),
+          cost_usd: costUsd,
+          token_count: tokenCount,
         })
       } catch (err) {
         if (!(err instanceof UnreachableError)) {
