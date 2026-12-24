@@ -7,6 +7,8 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import socket
+import threading
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
@@ -412,6 +414,27 @@ class TestHTTP:
 
         with pytest.raises(error):
             await make_aegis(url="http://core", fail_open=True).wrap(tool)()
+        assert ran == []
+
+    @pytest.mark.parametrize("client", [AsyncAegis, Aegis])
+    def test_core_that_accepts_then_closes_blocks_even_with_fail_open(self, client):
+        listener = socket.create_server(("127.0.0.1", 0))
+
+        def close_early():
+            conn, _ = listener.accept()
+            conn.close()
+            listener.close()
+
+        threading.Thread(target=close_early, daemon=True).start()
+        aegis = client(
+            api_key="k", url=f"http://127.0.0.1:{listener.getsockname()[1]}", fail_open=True
+        )
+        ran = []
+        tool = aegis.wrap(lambda payload: ran.append(1), name="tool")
+        with pytest.raises(httpx.TransportError):
+            result = tool("x" * 5_000_000)
+            if client is AsyncAegis:
+                asyncio.run(result)
         assert ran == []
 
 
