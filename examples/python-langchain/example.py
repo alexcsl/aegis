@@ -5,7 +5,8 @@ the synchronous Aegis client, which works from both sync and async LangChain
 contexts without nest_asyncio hacks.
 
 Requirements:
-    pip install aegis-sdk langchain langchain-openai
+    pip install "aegis-ai-observable @ git+https://github.com/alexcsl/aegis#subdirectory=sdk/python"
+    pip install langchain langchain-openai
 """
 
 import os

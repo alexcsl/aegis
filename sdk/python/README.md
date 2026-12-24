@@ -1,10 +1,12 @@
-# aegis-sdk — Python
+# aegis python sdk
 
 Python SDK for the [Aegis](https://github.com/alexcsl/aegis) AI agent safety proxy.
 
 ```bash
-pip install aegis-sdk
+pip install "aegis-ai-observable @ git+https://github.com/alexcsl/aegis#subdirectory=sdk/python"
 ```
+
+The SDK is not on PyPI yet. **Do not install `aegis-sdk` from PyPI.** That name belongs to an unrelated project.
 
 ## Quick start
 
@@ -33,5 +35,13 @@ aegis = Aegis(agent_id="my-agent")
 def delete_file(path: str) -> None:
     os.remove(path)
 ```
+
+Report the expected cost and tokens so budget policies apply:
+
+```python
+ask = aegis.wrap(ask_model, cost_usd=0.02, token_count=lambda args: len(args["prompt"]) // 4)
+```
+
+`fail_open=True` runs the tool when the core cannot be reached. Error responses still block the call.
 
 See the [full docs](https://github.com/alexcsl/aegis) for DEFER, MODIFY, and framework integrations.

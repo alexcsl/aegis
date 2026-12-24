@@ -5,10 +5,13 @@ Uses respx to mock httpx calls so no real server is needed.
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
 import pytest
+import respx
 
 from aegis import AsyncAegis, Aegis, DeniedError
 from aegis._types import InterceptResponse, PendingDecision
@@ -68,10 +71,10 @@ class TestConstructor:
         aegis = AsyncAegis(agent_id="test")
         assert aegis  # no exception
 
-    def test_env_url_takes_precedence(self, monkeypatch):
-        monkeypatch.setenv("AEGIS_URL", "http://custom:9000")
-        aegis = AsyncAegis(api_key="k", url="http://ignored:8080")
-        assert "9000" in aegis._client._base
+    def test_explicit_url_overrides_env(self, monkeypatch):
+        monkeypatch.setenv("AEGIS_URL", "http://env:9000")
+        assert AsyncAegis(api_key="k")._client._base == "http://env:9000"
+        assert AsyncAegis(api_key="k", url="http://explicit:8080")._client._base == "http://explicit:8080"
 
 
 # ---------------------------------------------------------------------------
@@ -165,7 +168,7 @@ class TestWrapModify:
         await search(query="unsafe query", limit=9999)
         assert received == {"query": "safe", "limit": 10}
 
-    async def test_falls_back_to_original_args_when_missing(self):
+    async def test_blocks_when_modified_args_are_missing(self):
         aegis = make_aegis()
         aegis._client.intercept = AsyncMock(
             return_value=InterceptResponse(decision="MODIFY", risk_score=0.2, latency_ms=1)
@@ -178,8 +181,21 @@ class TestWrapModify:
             received["query"] = query
             return "ok"
 
-        await search(query="original")
-        assert received["query"] == "original"
+        with pytest.raises(DeniedError):
+            await search(query="original")
+        assert received == {}
+
+    async def test_policy_reaches_keyword_arguments(self):
+        aegis = make_aegis()
+        mock = AsyncMock(return_value=modify_response({"query": "q", "limit": 50}))
+        aegis._client.intercept = mock
+
+        @aegis.wrap
+        async def search(query: str, **options) -> dict:
+            return options
+
+        assert await search("q", limit=9999) == {"limit": 50}
+        assert mock.call_args[0][0].args == {"query": "q", "limit": 9999}
 
 
 # ---------------------------------------------------------------------------
@@ -340,3 +356,47 @@ class TestSyncAegis:
             my_tool(x=5)
             req = mock.call_args[0][0]
             assert req.tool == "my_tool"
+
+
+# ---------------------------------------------------------------------------
+# HTTP behavior
+# ---------------------------------------------------------------------------
+
+class TestHTTP:
+    @pytest.mark.parametrize("status", [400, 401, 413, 429, 500, 503])
+    @respx.mock
+    async def test_error_response_blocks_even_with_fail_open(self, status):
+        respx.post("http://core/v1/intercept").respond(status, json={"error": "x"})
+        aegis = make_aegis(url="http://core", fail_open=True)
+        ran = False
+
+        @aegis.wrap
+        async def tool() -> None:
+            nonlocal ran
+            ran = True
+
+        with pytest.raises(httpx.HTTPStatusError):
+            await tool()
+        assert not ran
+
+    @respx.mock
+    def test_sync_error_response_blocks_even_with_fail_open(self):
+        respx.post("http://core/v1/intercept").respond(500)
+        with Aegis(api_key="k", url="http://core", fail_open=True) as aegis:
+            with pytest.raises(httpx.HTTPStatusError):
+                aegis.wrap(lambda: "ran", name="tool")()
+
+    @respx.mock
+    async def test_reports_cost_and_tokens(self):
+        route = respx.post("http://core/v1/intercept").respond(
+            200, json={"decision": "ALLOW", "risk_score": 0, "latency_ms": 1}
+        )
+        aegis = make_aegis(url="http://core")
+
+        async def ask(prompt: str) -> str:
+            return "ok"
+
+        await aegis.wrap(ask, cost_usd=0.25, token_count=lambda a: len(a["prompt"]))("four")
+        body = json.loads(route.calls[0].request.content)
+        assert body["cost_usd"] == 0.25
+        assert body["token_count"] == 4

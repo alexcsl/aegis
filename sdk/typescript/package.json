@@ -1,6 +1,6 @@
 {
   "name": "@aegis-ai-observable/sdk",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Behavioral authorization SDK for AI agents — intercept, score, and enforce every tool call in under 50ms.",
   "type": "module",
   "main": "./dist/index.js",
@@ -11,14 +11,26 @@
       "types": "./dist/index.d.ts"
     }
   },
-  "files": ["dist", "README.md"],
+  "files": [
+    "dist",
+    "README.md"
+  ],
   "readme": "README.md",
   "scripts": {
     "build": "tsc",
     "typecheck": "tsc --noEmit",
     "test": "node --test dist/index.test.js"
   },
-  "keywords": ["ai", "agents", "security", "authorization", "mcp", "langchain", "openai", "policy"],
+  "keywords": [
+    "ai",
+    "agents",
+    "security",
+    "authorization",
+    "mcp",
+    "langchain",
+    "openai",
+    "policy"
+  ],
   "license": "MIT",
   "repository": {
     "type": "git",

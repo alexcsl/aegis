@@ -1,4 +1,4 @@
-import { AegisClient } from './client.js'
+import { AegisClient, UnreachableError } from './client.js'
 import type { AegisConfig, AegisTool, InterceptResponse } from './types.js'
 
 export type {
@@ -12,6 +12,9 @@ export type {
 } from './types.js'
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
+
+const estimate = <TArgs>(value: number | ((args: TArgs) => number) | undefined, args: TArgs): number | undefined =>
+  typeof value === 'function' ? value(args) : value
 
 // thrown when a tool call is blocked by an aegis policy.
 export class DeniedError extends Error {
@@ -67,6 +70,8 @@ export class Aegis {
     tool: AegisTool<TArgs, TResult>,
   ): AegisTool<TArgs, TResult> {
     const execute = async (args: TArgs): Promise<TResult> => {
+      const costUsd = estimate(tool.costUsd, args)
+      const tokenCount = estimate(tool.tokenCount, args)
       let response: InterceptResponse
       try {
         response = await this.client.intercept({
@@ -74,8 +79,13 @@ export class Aegis {
           agent_id: this.agentId,
           tool: tool.name,
           args: args as Record<string, unknown>,
+          ...(costUsd !== undefined && { cost_usd: costUsd }),
+          ...(tokenCount !== undefined && { token_count: tokenCount }),
         })
       } catch (err) {
+        if (!(err instanceof UnreachableError)) {
+          throw err
+        }
         if (this.failOpen) {
           return tool.execute(args)
         }
@@ -89,9 +99,10 @@ export class Aegis {
         case 'ALLOW':
           return tool.execute(args)
         case 'MODIFY':
-          // Execute with the server-rewritten args; fall back to the originals
-          // if the server signalled MODIFY without providing them.
-          return tool.execute((response.modified_args as TArgs) ?? args)
+          if (!response.modified_args) {
+            throw new DeniedError(tool.name, { ...response, reason: 'policy modified the call but sent no arguments' })
+          }
+          return tool.execute(response.modified_args as TArgs)
         case 'DEFER':
           // Block until a human approves; throws on reject or timeout (fail-closed).
           await this.awaitApproval(response, tool.name)
@@ -103,11 +114,7 @@ export class Aegis {
       }
     }
 
-    const wrapped: AegisTool<TArgs, TResult> = tool.description !== undefined
-      ? { name: tool.name, description: tool.description, execute }
-      : { name: tool.name, execute }
-
-    return wrapped
+    return { ...tool, name: tool.name, execute }
   }
 
   // awaitApproval polls a deferred decision until it is approved (returns),

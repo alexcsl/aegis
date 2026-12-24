@@ -4,6 +4,10 @@ from typing import Any
 
 import httpx
 
+# Errors that mean no response arrived from the core. An error status is an answer
+# and must never trigger fail_open: an agent can provoke one with crafted arguments.
+UNREACHABLE = (httpx.TransportError, ConnectionError)
+
 from ._types import InterceptRequest, InterceptResponse, PendingDecision
 
 

@@ -1,6 +1,9 @@
 import { describe, it, mock, before, after } from 'node:test'
 import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { Aegis, DeniedError } from './index.js'
+import { UnreachableError } from './client.js'
 import type { AegisTool, InterceptResponse } from './types.js'
 
 // ---------------------------------------------------------------------------
@@ -134,7 +137,7 @@ describe('Aegis.wrap — MODIFY', () => {
     delete process.env['AEGIS_API_KEY']
   })
 
-  it('falls back to original args if modified_args is missing', async () => {
+  it('blocks the call if modified_args is missing', async () => {
     process.env['AEGIS_API_KEY'] = 'test-key'
     const aegis = new Aegis({ agentId: 'test' })
     ;(aegis as any).client.intercept = async () => ({ decision: 'MODIFY', risk_score: 0.2, latency_ms: 1 })
@@ -145,8 +148,8 @@ describe('Aegis.wrap — MODIFY', () => {
       execute: async (args) => { received = args; return 'ok' },
     }
 
-    await aegis.wrap(tool).execute({ q: 'original' })
-    assert.deepEqual(received, { q: 'original' })
+    await assert.rejects(() => aegis.wrap(tool).execute({ q: 'original' }), DeniedError)
+    assert.equal(received, undefined)
     delete process.env['AEGIS_API_KEY']
   })
 })
@@ -208,7 +211,7 @@ describe('Aegis failOpen', () => {
   it('blocks the call by default when core is unreachable', async () => {
     process.env['AEGIS_API_KEY'] = 'test-key'
     const aegis = new Aegis({ agentId: 'test', failOpen: false })
-    ;(aegis as any).client.intercept = async () => { throw new Error('ECONNREFUSED') }
+    ;(aegis as any).client.intercept = async () => { throw new UnreachableError('ECONNREFUSED') }
 
     await assert.rejects(
       () => aegis.wrap(makeTool('any')).execute({}),
@@ -220,7 +223,7 @@ describe('Aegis failOpen', () => {
   it('allows the call through when failOpen is true and core is unreachable', async () => {
     process.env['AEGIS_API_KEY'] = 'test-key'
     const aegis = new Aegis({ agentId: 'test', failOpen: true })
-    ;(aegis as any).client.intercept = async () => { throw new Error('ECONNREFUSED') }
+    ;(aegis as any).client.intercept = async () => { throw new UnreachableError('ECONNREFUSED') }
 
     const result = await aegis.wrap(makeTool('any', 'tool-result')).execute({})
     assert.equal(result, 'tool-result')
@@ -247,5 +250,69 @@ describe('Aegis.wrapAll', () => {
     assert.ok('toolB' in tools)
     assert.equal(await tools.toolA.execute({}), 'a')
     delete process.env['AEGIS_API_KEY']
+  })
+})
+
+// ---------------------------------------------------------------------------
+// against an HTTP server
+// ---------------------------------------------------------------------------
+
+async function withCore(status: number, reply: unknown, run: (url: string, bodies: any[]) => Promise<void>) {
+  const bodies: any[] = []
+  const server = createServer((req, res) => {
+    let raw = ''
+    req.on('data', (d) => { raw += d }).on('end', () => {
+      bodies.push(JSON.parse(raw))
+      res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(reply))
+    })
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  try {
+    await run(`http://127.0.0.1:${(server.address() as AddressInfo).port}`, bodies)
+  } finally {
+    server.closeAllConnections()
+    server.close()
+  }
+}
+
+describe('Aegis over HTTP', () => {
+  it('blocks on an error response even when failOpen is true', async () => {
+    for (const status of [400, 401, 413, 429, 500, 503]) {
+      await withCore(status, { error: 'x' }, async (url) => {
+        let ran = false
+        const aegis = new Aegis({ url, apiKey: 'k', failOpen: true })
+        const tool = aegis.wrap({ name: 't', execute: async () => { ran = true } })
+        await assert.rejects(() => tool.execute({}), new RegExp(String(status)))
+        assert.equal(ran, false, `ran on ${status}`)
+      })
+    }
+  })
+
+  it('blocks arguments it cannot send even when failOpen is true', async () => {
+    let ran = false
+    const aegis = new Aegis({ url: 'http://127.0.0.1:1', apiKey: 'k', failOpen: true })
+    await assert.rejects(() => aegis.wrap({ name: 't', execute: async () => { ran = true } }).execute({ n: 1n }), TypeError)
+    assert.equal(ran, false)
+  })
+
+  it('runs the tool when the core is down and failOpen is true', async () => {
+    const aegis = new Aegis({ url: 'http://127.0.0.1:1', apiKey: 'k', failOpen: true })
+    assert.equal(await aegis.wrap(makeTool('t', 'ran')).execute({}), 'ran')
+  })
+
+  it('reports cost and tokens, and keeps other tool fields', async () => {
+    await withCore(200, allowResponse(), async (url, bodies) => {
+      const aegis = new Aegis({ url, apiKey: 'k' })
+      const definition = {
+        name: 'ask', parameters: { type: 'object' }, costUsd: 0.25,
+        tokenCount: (a: { prompt: string }) => a.prompt.length,
+        execute: async (_args: { prompt: string }) => 'ok',
+      }
+      const tool = aegis.wrap(definition)
+      await tool.execute({ prompt: 'four' })
+      assert.equal(bodies[0].cost_usd, 0.25)
+      assert.equal(bodies[0].token_count, 4)
+      assert.deepEqual((tool as any).parameters, { type: 'object' })
+    })
   })
 })

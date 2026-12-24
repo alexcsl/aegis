@@ -41,6 +41,10 @@ export interface AegisTool<
   name: string
   description?: string
   execute: (args: TArgs) => Promise<TResult>
+  /** Expected cost in USD, counted toward `session_cost_usd` policies. */
+  costUsd?: number | ((args: TArgs) => number)
+  /** Expected token use, counted toward `token_count` policies. */
+  tokenCount?: number | ((args: TArgs) => number)
 }
 
 export interface AegisConfig {
@@ -50,8 +54,8 @@ export interface AegisConfig {
   agentId?: string
   onDeny?: (response: InterceptResponse, toolName: string) => void
   /**
-   * When true, a network error reaching the Aegis core will be swallowed and
-   * the tool call will proceed as if it were ALLOW.
+   * When true, the tool call proceeds as if it were ALLOW when no response
+   * arrives from the Aegis core. Error responses still block the call.
    *
    * Default: false (fail-closed). Only set this in local dev environments where
    * the core is not running. Never use in production.

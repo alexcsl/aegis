@@ -8,6 +8,8 @@ Behavioral authorization SDK for AI agents. Wraps your tools so every call is in
 npm install @aegis-ai-observable/sdk
 ```
 
+Use version 0.3.0 or later. Version 0.1.0 runs the tool on `DEFER` and ignores `MODIFY`.
+
 ## quick start
 
 ```typescript
@@ -45,6 +47,19 @@ const aegis = new Aegis({
 })
 ```
 
+### cost and token budgets
+
+Set `costUsd` and `tokenCount` on a tool so `session_cost_usd` and `token_count` policies apply. Each takes a number or a function of the arguments.
+
+```typescript
+const askModel = aegis.wrap({
+  name: 'ask_model',
+  costUsd: 0.02,
+  tokenCount: (args) => Math.ceil(args.prompt.length / 4),
+  execute: async (args: { prompt: string }) => callModel(args.prompt),
+})
+```
+
 ### fail-closed behavior
 
 By default the SDK **fails closed**: if the Aegis core is unreachable, the wrapped tool throws rather than executing. This is the safe default for production.
@@ -58,7 +73,7 @@ const aegis = new Aegis({
 })
 ```
 
-Never use `failOpen: true` in production.
+`failOpen` applies only when no response arrives. Error responses still block the call. Never use `failOpen: true` in production.
 
 ## running the core
 
