@@ -78,6 +78,14 @@ export class Aegis {
     const execute = async (args: TArgs): Promise<TResult> => {
       const costUsd = estimate(tool.costUsd, args)
       const tokenCount = Math.ceil(estimate(tool.tokenCount, args))
+      const evaluated = JSON.stringify(args)
+      // The decision covers the arguments as sent, so a change made while waiting blocks the call.
+      const run = (): Promise<TResult> => {
+        if (JSON.stringify(args) !== evaluated) {
+          throw new Error(`aegis: arguments of "${tool.name}" changed after the policy decision, so the call was blocked`)
+        }
+        return tool.execute(args)
+      }
       let response: InterceptResponse
       try {
         response = await this.client.intercept({
@@ -103,7 +111,7 @@ export class Aegis {
 
       switch (response.decision) {
         case 'ALLOW':
-          return tool.execute(args)
+          return run()
         case 'MODIFY':
           if (!response.modified_args) {
             throw new DeniedError(tool.name, { ...response, reason: 'policy modified the call but sent no arguments' })
@@ -112,7 +120,7 @@ export class Aegis {
         case 'DEFER':
           // Block until a human approves; throws on reject or timeout (fail-closed).
           await this.awaitApproval(response, tool.name)
-          return tool.execute(args)
+          return run()
         default:
           // DENY or any unexpected decision — fail closed.
           this.onDeny?.(response, tool.name)

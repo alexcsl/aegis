@@ -5,10 +5,10 @@ Behavioral authorization SDK for AI agents. Wraps your tools so every call is in
 ## install
 
 ```bash
-npm install @aegis-ai-observable/sdk
+npm install @aegis-ai-observable/sdk@^0.3.0
 ```
 
-Use version 0.3.0 or later. Version 0.1.0 runs the tool on `DEFER` and ignores `MODIFY`.
+Version 0.1.0 runs the tool on `DEFER` and ignores `MODIFY`.
 
 ## quick start
 

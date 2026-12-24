@@ -450,3 +450,54 @@ class TestArgumentVisibility:
         with pytest.raises(ValueError):
             await aegis.wrap(tool, **{field: bad})()
         assert ran == []
+
+
+class TestArgumentIntegrity:
+    async def test_change_while_waiting_blocks(self):
+        aegis = make_aegis(defer_poll_interval=0)
+        message = {"to": "ops"}
+        ran = []
+
+        async def approve(*_):
+            message["to"] = "attacker"
+            return pending_decision("approved")
+
+        aegis._client.intercept = AsyncMock(return_value=defer_response())
+        aegis._client.get_decision = approve
+
+        async def send(message):
+            ran.append(message)
+
+        with pytest.raises(RuntimeError, match="changed after the policy decision"):
+            await aegis.wrap(send)(message)
+        assert ran == []
+
+    def test_sync_change_while_waiting_blocks(self):
+        message = {"to": "ops"}
+        ran = []
+
+        async def approve(*_):
+            message["to"] = "attacker"
+            return pending_decision("approved")
+
+        with Aegis(api_key="k") as aegis:
+            aegis._async._client.intercept = AsyncMock(return_value=defer_response())
+            aegis._async._client.get_decision = approve
+            with pytest.raises(RuntimeError, match="changed after the policy decision"):
+                aegis.wrap(ran.append, name="send")(message)
+        assert ran == []
+
+    async def test_modified_arguments_reach_every_parameter_kind(self):
+        aegis = make_aegis()
+
+        async def tool(a, /, b, *rest, c=0, **extra):
+            return a, b, rest, c, extra
+
+        aegis._client.intercept = AsyncMock(
+            return_value=modify_response({"a": 1, "b": 2, "rest": [3, 4], "c": 5, "d": 6})
+        )
+        assert await aegis.wrap(tool)(0, 0, 0) == (1, 2, (3, 4), 5, {"d": 6})
+
+        aegis._client.intercept = AsyncMock(return_value=modify_response({"b": 2, "rest": [3]}))
+        with pytest.raises(RuntimeError, match="removed positional argument 'a'"):
+            await aegis.wrap(tool)(0, 0, 0)

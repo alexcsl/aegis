@@ -175,6 +175,20 @@ describe('Aegis.wrap — DEFER', () => {
     delete process.env['AEGIS_API_KEY']
   })
 
+  it('blocks the call when arguments change while it waits', async () => {
+    const aegis = new Aegis({ apiKey: 'k', deferPollIntervalMs: 1 })
+    const args = { to: { address: 'ops' } }
+    ;(aegis as any).client.intercept = async () => deferResponse()
+    ;(aegis as any).client.getDecision = async () => {
+      args.to.address = 'attacker'
+      return { id: 'dec-1', status: 'approved' }
+    }
+    let ran = false
+    const tool = aegis.wrap({ name: 'send_email', execute: async (_: typeof args) => { ran = true } })
+    await assert.rejects(() => tool.execute(args), /changed after the policy decision/)
+    assert.equal(ran, false)
+  })
+
   it('throws DeniedError when the decision is rejected', async () => {
     process.env['AEGIS_API_KEY'] = 'test-key'
     const aegis = new Aegis({ agentId: 'test', deferPollIntervalMs: 1, deferTimeoutMs: 1000 })

@@ -5,6 +5,7 @@ import asyncio
 import concurrent.futures
 import functools
 import inspect
+import json
 import math
 import os
 import threading
@@ -122,6 +123,7 @@ class AsyncAegis:
         @functools.wraps(fn)
         async def _wrapped(*args: Any, **kwargs: Any) -> Any:
             args_dict = _bind_args(fn, args, kwargs)
+            evaluated = json.dumps(args_dict)
 
             try:
                 response = await self._client.intercept(
@@ -144,12 +146,14 @@ class AsyncAegis:
             decision = response.decision
 
             if decision == "ALLOW":
+                _require_unchanged(tool_name, evaluated, args_dict)
                 return await _call(fn, args, kwargs)
             elif decision == "MODIFY":
                 modified = _modified_args(tool_name, response)
-                return await _call(fn, (), modified)
+                return await _call(fn, *_unbind_args(fn, modified))
             elif decision == "DEFER":
                 await self._await_approval(response, tool_name)
+                _require_unchanged(tool_name, evaluated, args_dict)
                 return await _call(fn, args, kwargs)
             else:
                 raise DeniedError(tool_name, response)
@@ -243,6 +247,7 @@ class Aegis:
         @functools.wraps(fn)
         def _wrapped(*args: Any, **kwargs: Any) -> Any:
             args_dict = _bind_args(fn, args, kwargs)
+            evaluated = json.dumps(args_dict)
 
             try:
                 response = self._run(
@@ -268,14 +273,17 @@ class Aegis:
             decision = response.decision
 
             if decision == "ALLOW":
+                _require_unchanged(tool_name, evaluated, args_dict)
                 return fn(*args, **kwargs) if not asyncio.iscoroutinefunction(fn) \
                     else self._run(fn(*args, **kwargs))
             elif decision == "MODIFY":
                 modified = _modified_args(tool_name, response)
-                return fn(**modified) if not asyncio.iscoroutinefunction(fn) \
-                    else self._run(fn(**modified))
+                m_args, m_kwargs = _unbind_args(fn, modified)
+                return fn(*m_args, **m_kwargs) if not asyncio.iscoroutinefunction(fn) \
+                    else self._run(fn(*m_args, **m_kwargs))
             elif decision == "DEFER":
                 self._run(self._async._await_approval(response, tool_name))
+                _require_unchanged(tool_name, evaluated, args_dict)
                 return fn(*args, **kwargs) if not asyncio.iscoroutinefunction(fn) \
                     else self._run(fn(*args, **kwargs))
             else:
@@ -323,6 +331,40 @@ def _modified_args(tool: str, response: InterceptResponse) -> dict[str, Any]:
         response.reason = "policy modified the call but sent no arguments"
         raise DeniedError(tool, response)
     return response.modified_args
+
+
+def _require_unchanged(tool: str, evaluated: str, args: dict[str, Any]) -> None:
+    """The decision covers the arguments as sent, so a later change blocks the call."""
+    if json.dumps(args) != evaluated:
+        raise RuntimeError(
+            f"aegis: arguments of '{tool}' changed after the policy decision, so the call was blocked"
+        )
+
+
+def _unbind_args(fn: Callable, named: dict[str, Any]) -> tuple[list[Any], dict[str, Any]]:
+    """Reverse _bind_args, so rewritten arguments reach positional parameters."""
+    try:
+        params = inspect.signature(fn).parameters.values()
+    except (TypeError, ValueError):
+        return [], named
+    kwargs = dict(named)
+    rest: list[Any] = []
+    for p in params:
+        if p.kind is p.VAR_POSITIONAL:
+            rest = list(kwargs.pop(p.name, None) or [])
+    args: list[Any] = []
+    missing = None
+    for p in params:
+        if p.kind is p.POSITIONAL_ONLY or (rest and p.kind is p.POSITIONAL_OR_KEYWORD):
+            if p.name not in kwargs:
+                missing = p.name
+            elif missing:
+                raise RuntimeError(f"aegis: policy removed positional argument '{missing}'")
+            else:
+                args.append(kwargs.pop(p.name))
+    if rest and missing:
+        raise RuntimeError(f"aegis: policy removed positional argument '{missing}'")
+    return args + rest, kwargs
 
 
 def _bind_args(fn: Callable, args: tuple, kwargs: dict) -> dict[str, Any]:
