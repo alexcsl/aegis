@@ -137,7 +137,7 @@ describe('Aegis.wrap — MODIFY', () => {
     delete process.env['AEGIS_API_KEY']
   })
 
-  it('blocks the call if modified_args is missing', async () => {
+  it('blocks the call unless modified_args is an object', async () => {
     process.env['AEGIS_API_KEY'] = 'test-key'
     const aegis = new Aegis({ agentId: 'test' })
     ;(aegis as any).client.intercept = async () => ({ decision: 'MODIFY', risk_score: 0.2, latency_ms: 1 })
@@ -148,8 +148,14 @@ describe('Aegis.wrap — MODIFY', () => {
       execute: async (args) => { received = args; return 'ok' },
     }
 
-    await assert.rejects(() => aegis.wrap(tool).execute({ q: 'original' }), DeniedError)
-    assert.equal(received, undefined)
+    for (const modified of [undefined, null, [], 'x']) {
+      ;(aegis as any).client.intercept = async () => ({ decision: 'MODIFY', modified_args: modified, risk_score: 0, latency_ms: 1 })
+      await assert.rejects(() => aegis.wrap(tool).execute({ q: 'original' }), DeniedError)
+      assert.equal(received, undefined)
+    }
+    ;(aegis as any).client.intercept = async () => modifyResponse({})
+    await aegis.wrap(tool).execute({ q: 'original' })
+    assert.deepEqual(received, {})
     delete process.env['AEGIS_API_KEY']
   })
 })

@@ -524,3 +524,16 @@ class TestArgumentIntegrity:
         aegis._client.intercept = AsyncMock(return_value=modify_response({"b": 2, "rest": [3]}))
         with pytest.raises(RuntimeError, match="removed positional argument 'a'"):
             await aegis.wrap(tool)(0, 0, 0)
+
+    @pytest.mark.parametrize("modified", [None, [], "x"])
+    async def test_modified_arguments_must_be_an_object(self, modified):
+        aegis = make_aegis()
+        ran = []
+        tool = aegis.wrap(lambda q="default": ran.append(q), name="tool")
+        aegis._client.intercept = AsyncMock(return_value=modify_response(modified))
+        with pytest.raises(DeniedError):
+            await tool("original")
+        assert ran == []
+        aegis._client.intercept = AsyncMock(return_value=modify_response({}))
+        await tool("original")
+        assert ran == ["default"]

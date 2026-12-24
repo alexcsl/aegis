@@ -227,3 +227,19 @@ func TestCostCapCountsTheCurrentCall(t *testing.T) {
 		t.Fatalf("a $100 call passed a $5 cap: %s", w.Body.String())
 	}
 }
+
+func TestModifyThatLeavesNoArguments(t *testing.T) {
+	db := testdb.New(t)
+	cfg := &policy.Config{Policies: []policy.Policy{{Name: "strip", Trigger: policy.Trigger{Tool: []string{"read"}}, Decision: "MODIFY", Modify: &policy.ModifySpec{Remove: []string{"debug"}}}}}
+	s := NewServer("", agentTestKey, adminTestKey, cfg, db.Store, false)
+	for _, args := range []string{`{"debug":true}`, `{}`} {
+		w := request(t, s.httpSrv.Handler, "POST", "/v1/intercept", agentTestKey, `{"session_id":"m","agent_id":"a","tool":"read","args":`+args+`}`)
+		if !strings.Contains(w.Body.String(), `"modified_args":{}`) {
+			t.Errorf("args %s: response %s, want an empty modified_args object", args, w.Body.String())
+		}
+	}
+	w := request(t, s.httpSrv.Handler, "POST", "/v1/intercept", agentTestKey, `{"session_id":"m","agent_id":"a","tool":"other","args":{}}`)
+	if strings.Contains(w.Body.String(), "modified_args") {
+		t.Errorf("ALLOW response has modified_args: %s", w.Body.String())
+	}
+}

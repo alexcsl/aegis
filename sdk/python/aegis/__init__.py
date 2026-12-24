@@ -327,7 +327,7 @@ def _estimate(value: Estimate, args: dict[str, Any]) -> float:
 
 
 def _modified_args(tool: str, response: InterceptResponse) -> dict[str, Any]:
-    if response.modified_args is None:
+    if not isinstance(response.modified_args, dict):
         response.reason = "policy modified the call but sent no arguments"
         raise DeniedError(tool, response)
     return response.modified_args
